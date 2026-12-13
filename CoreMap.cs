@@ -311,7 +311,9 @@ namespace CpuWatch {
         }
         internal void Display(CoreInfo[] cores,string name,bool fallback){
             model=name;logical=fallback;
+            int previous=AutoScrollMinSize.Height;
             packages=cores.GroupBy(c=>c.Package).OrderBy(g=>g.Key).Select(g=>g.ToArray()).ToArray();
+            if(PreferredMapHeight(Width)!=previous)BoardChanged();
             int actual=(int)Math.Round(cores.Where(c=>c.Load>=0).Select(c=>c.Seconds).DefaultIfEmpty(0).Min());
             message=actual==0?Lang.T("Собираю первый замер…","Collecting first sample…"):Lang.T("Среднее за ","Average over ")+actual+(actual<period?Lang.T(" из "," of ")+period:"")+Lang.T(" с"," s");
             hover=null;tip.SetToolTip(this,null);

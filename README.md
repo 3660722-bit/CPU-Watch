@@ -2,7 +2,7 @@
 
 **Find out what slowed Windows down, even after the spike is gone.**
 
-[Download for Windows x64](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.2.0/CPU-Watch-2.2.0-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download for Windows x64](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.2.1/CPU-Watch-2.2.1-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 CPU Watch runs in the tray and flags unusual process activity. Open **Anomalies** to see repeating crashes, service failures, hangs and resource growth. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
@@ -17,6 +17,12 @@ CPU Watch runs in the tray and flags unusual process activity. Open **Anomalies*
 | Memory, video memory or handle counts keep climbing | Follow the same process instance over time. Check whether usage drops when its work finishes. |
 
 These are diagnostic clues. A render, a game or a build can also trigger them. CPU Watch does not detect malware, stop processes or restart services.
+
+## Investigate a process
+
+Right-click a process in either view or press Shift+F10. Copy its name, PID or executable path, reveal the file in Explorer, or open its graph. Paths are queried only when you open the menu. Windows must confirm that the PID still belongs to the same running process. Protected, exited and event-only entries may have no path.
+
+Choose **Review with AI** to preview the selected sample or period summary. The process name and PID are hidden by default. Paths are never included. **Ask Ollama** sends the preview to your configured local service on request. **Copy for AI** prepares a prompt for manual pasting into an assistant of your choice.
 
 ## Go back to the moment it happened
 
@@ -33,7 +39,7 @@ Click a peak to see the processes observed at that time. Double-click a process 
 
 ![Core and GPU map with sample processes](media/en/hardware.png)
 
-Open the hardware map in compact mode. Change its averaging window from 1 to 300 seconds to reuse recent samples. Closing the map stops detailed core and GPU polling. Process history continues in the tray.
+Open the hardware map in compact mode. Change its averaging window from 1 to 300 seconds to reuse recent samples. The core cells keep their size as you resize the window. A wider view can fit more cores per row. Closing the map stops detailed core and GPU polling. Process history continues in the tray.
 
 ## Run it
 

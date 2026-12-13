@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.2.0.0")]
+[assembly:System.Reflection.AssemblyVersion("2.2.1.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();

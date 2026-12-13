@@ -9,20 +9,29 @@ namespace CpuWatch {
         readonly Dictionary<CoreInfo,string> gpuTips=new Dictionary<CoreInfo,string>();
         static readonly Color Violet=Color.FromArgb(192,160,255);
         int Split(int width){
-            return cards.Length==0?width:Math.Max(0,Math.Min(width-S(234),width*54/100));
+            int budget=cards.Length==0?width:Math.Max(0,Math.Min(width-S(234),width*54/100));
+            int cols=1;
+            foreach(var cores in packages)cols=Math.Max(cols,Columns(cores.Length,budget));
+            return Math.Min(budget,Math.Max(S(210),S(26)+cols*S(56)));
         }
         int Columns(int count,int width){
-            int n=Math.Min(count,Math.Max(1,Math.Min(16,(width-S(26))/S(48))));
+            int n=Math.Min(count,Math.Max(1,Math.Min(16,(width-S(26))/S(56))));
             int rows=Rows(count,n);
             return (count+rows-1)/rows;
         }
         static int Rows(int count,int columns){return (count+columns-1)/columns;}
+        public Action BoardChanged=delegate{};
+        int CpuHeight(CoreInfo[] cores,int width){
+            return S(42)+S(44)*Rows(cores.Length,Columns(cores.Length,Split(width)));
+        }
+        public int PreferredMapHeight(int width){
+            return packages.Length==0?S(192):S(26)+MinimumBoardHeight(width);
+        }
         int MinimumBoardHeight(int width){
             int cpu=0;
             foreach(var cores in packages)
-                cpu=Math.Max(cpu,S(42)+S(39)*Rows(cores.Length,Columns(cores.Length,Split(width))));
-            int chips=Math.Max(packages.Length*cpu,cards.Length*S(146));
-            return chips;
+                cpu+=CpuHeight(cores,width);
+            return Math.Max(cpu,cards.Length*S(166));
         }
         void LayoutMap(){
             int h=packages.Length==0?0:S(26)+MinimumBoardHeight(ClientSize.Width);
@@ -61,16 +70,16 @@ namespace CpuWatch {
         }
         void CpuBoard(Graphics g,Rectangle r,CoreInfo[] cores){
             Board(g,r,false);
-            int x=r.X+S(13),width=r.Width-S(26),cols=Columns(cores.Length,r.Width),rows=Rows(cores.Length,cols);
+            int x=r.X+S(13),width=r.Width-S(26),cols=Columns(cores.Length,r.Width);
             string name=packages.Length==1?model.Replace("Intel Core ","Intel "):"CPU "+(cores[0].Package+1);
             string count=logical?cores.Length+Lang.T(" пот."," threads"):CountLabel(cores.Length);
             int badge=S(62);
             PaintText(g,name,modelFont,new Rectangle(x,r.Y+S(5),width-badge,S(27)),Style.Mint,TextFormatFlags.Left);
             PaintText(g,count,small,new Rectangle(x+width-badge,r.Y+S(5),badge,S(27)),Style.Muted,TextFormatFlags.Right);
-            int y=r.Top+S(32),h=r.Height-S(42);
+            int y=r.Top+S(32),left=x+(width-cols*S(56))/2;
             for(int i=0;i<cores.Length;i++){
                 int col=i%cols,row=i/cols;
-                var rect=Rectangle.FromLTRB(x+width*col/cols,y+h*row/rows,x+width*(col+1)/cols,y+h*(row+1)/rows);
+                var rect=new Rectangle(left+col*S(56),y+row*S(44),S(56),S(44));
                 Cell(g,Rectangle.Inflate(rect,-S(1),-S(1)),cores[i],cores[i].Label,false);
             }
         }
@@ -116,14 +125,17 @@ namespace CpuWatch {
             targets.Clear();gpuTips.Clear();
             if(w<S(320)||Height<S(42))return;
             if(packages.Length==0){PaintText(g,message,modelFont,ClientRectangle,Style.Muted,TextFormatFlags.HorizontalCenter);return;}
-            int split=Split(w),height=Math.Max(MinimumBoardHeight(w),ClientSize.Height-S(26));
+            int split=Split(w),height=MinimumBoardHeight(w),cpuY=top;
+            int boardWidth=cards.Length==0?split:Math.Min(w,split+S(412));
+            int left=(w-boardWidth)/2;
             for(int i=0;i<packages.Length;i++){
-                int y=top+height*i/packages.Length;
-                CpuBoard(g,Rectangle.FromLTRB(0,y,split,top+height*(i+1)/packages.Length),packages[i]);
+                int h=CpuHeight(packages[i],w);
+                CpuBoard(g,new Rectangle(left,cpuY,split,h),packages[i]);
+                cpuY+=h;
             }
             for(int i=0;i<cards.Length;i++){
                 int y=top+height*i/cards.Length;
-                VideoBoard(g,Rectangle.FromLTRB(split,y,w,top+height*(i+1)/cards.Length),cards[i],i);
+                VideoBoard(g,Rectangle.FromLTRB(left+split,y,left+boardWidth,top+height*(i+1)/cards.Length),cards[i],i);
             }
             Legend(g,w,top+height);
         }

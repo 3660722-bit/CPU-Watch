@@ -191,7 +191,7 @@ namespace CpuWatch {
         }
         void PositionMap(){
             int room=stamp.Top-S(88);
-            int height=CoresOpen?Math.Max(S(100),Math.Min(room-S(136),S(334)+Math.Max(0,room-S(526))/3)):0;
+            int height=CoresOpen?Math.Max(S(100),Math.Min(room-S(136),map.PreferredMapHeight(ClientSize.Width-2*S(17)))):0;
             int top=S(83)+(CoresOpen?height+S(41):0);
             if(CoresOpen){
                 map.SetBounds(S(17),S(83),ClientSize.Width-2*S(17),height);
@@ -267,12 +267,15 @@ namespace CpuWatch {
             list.CellFormatting+=(s,e)=>{
                 Load l;if(e.RowIndex>=0&&e.RowIndex<rows.Count&&(e.ColumnIndex==0||e.ColumnIndex==5)&&history.TryGetValue(rows[e.RowIndex].Key,out l)&&l.Seconds>0)e.CellStyle.ForeColor=l.Alerted?Style.Warn:Style.Mint;
             };
+            map.BoardChanged=()=>{if(CoresOpen&&stamp!=null)PositionMap();};
+            ProcessMenu.Attach(list,i=>i<rows.Count?rows[i]:null,p=>Expand(p));
             list.ColumnHeaderMouseClick+=(s,e)=>{
+                if(e.Button!=MouseButtons.Left)return;
                 if(e.ColumnIndex==sort&&!descending){sort=-1;descending=true;}
                 else{descending=e.ColumnIndex!=sort;sort=e.ColumnIndex;}
                 Order();
             };
-            list.CellDoubleClick+=(s,e)=>Open(e.RowIndex);
+            list.CellMouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Open(e.RowIndex);};
             list.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&list.CurrentCell!=null){e.Handled=true;Open(list.CurrentCell.RowIndex);}};
             stamp=Place(Ui.Label(Lang.T("Обновление каждые 10 секунд","Refresh every 10 seconds"),9,Style.Muted),17,354,596,31,bl|br);
             Place(Ui.Button(Lang.T("Журнал","Log"),log),17,393,94,36,bl);

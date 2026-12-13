@@ -10,6 +10,28 @@ namespace CpuWatch{
  class ViewChecks{
     static void Check(bool ok,string msg){Console.WriteLine((ok?"PASS ":"FAIL ")+msg);if(!ok)throw new Exception(msg);}
     static T Read<T>(object target,string field){return (T)target.GetType().GetField(field,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(target);}
+    static void CheckMenu(){
+        using(var host=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-2000,-2000)})
+        using(var grid=new ProcessGrid{AllowUserToAddRows=false,ReadOnly=true,Dock=DockStyle.Fill})
+        using(var self=System.Diagnostics.Process.GetCurrentProcess()){
+            host.Controls.Add(grid);grid.Columns.Add("name","Name");grid.Rows.Add("A");
+            Instance item=new Entry{Name="Alpha",Pid=self.Id,Born=self.StartTime.ToFileTimeUtc()};
+            Instance chosen=null;
+            var menu=ProcessMenu.Attach(grid,i=>item,p=>chosen=p);
+            host.Show();Application.DoEvents();
+            var cell=grid.GetCellDisplayRectangle(0,0,true);
+            Action open=()=>typeof(Control).GetMethod("OnMouseUp",BindingFlags.Instance|BindingFlags.NonPublic)
+                .Invoke(grid,new object[]{new MouseEventArgs(MouseButtons.Right,1,cell.Left+3,cell.Top+3,0)});
+            open();
+            Check(menu.Items.Count==8&&menu.Items[3].Enabled&&menu.Items[4].Enabled,"right-click enables live path and folder");
+            var old=item;item=new Instance{Name="Beta",Pid=self.Id};
+            menu.Items[6].PerformClick();menu.Close();
+            Check(chosen==old,"graph target survives row refresh");
+            open();
+            Check(!menu.Items[3].Enabled&&!menu.Items[4].Enabled&&menu.Items[1].Enabled&&menu.Items[7].Enabled,"history retains name and review without path");
+            menu.Close();host.Close();
+        }
+    }
     static void Snap(Control c,string name){using(var image=new Bitmap(c.Width,c.Height)){c.DrawToBitmap(image,c.ClientRectangle);image.Save(name);}}
     static void Hit(Control c,string s){c.Controls.OfType<Button>().Single(x=>x.Text.Contains(s)).PerformClick();Application.DoEvents();}
     [STAThread]public static int Main(string[] args){
@@ -43,6 +65,7 @@ namespace CpuWatch{
         pair[0].Seconds=1;pair[0].Load=20;history.Add(pair);
         Check(history.Average(30)[0].Load==56&&history.Values[0].Seconds==2.5&&history.Average(2)[0].Load==50,"partial history, actual duration and weighted boundary");
         try{
+            CheckMenu();
             using(var evt=new EventWaitHandle(false,EventResetMode.AutoReset)){
                 using(var idle=new Watch(evt,true,dir)){
                     idle.ExitThread();
@@ -85,12 +108,21 @@ namespace CpuWatch{
                         Check(box.Text=="001"&&box.Top>=map.Bottom&&box.Bottom<=table.Top,"numeric interval layout, leading zeros");
                         Snap(small,Path.Combine(dir,"core-live.png"));
                         var liveCards=Read<GpuFrame[]>(map,"cards");
+                        var targets=Read<System.Collections.Generic.Dictionary<Rectangle,CoreInfo>>(map,"targets");
+                        var coreSize=targets.Keys.First().Size;
+                        int cellHeight=coreSize.Height,oldTableHeight=table.Height,oldHeight=window.Height;
+                        window.Height+=120;Application.DoEvents();map.Refresh();
+                        Check(targets.Keys.First().Height==cellHeight&&table.Height>oldTableHeight,"vertical resize grows table and preserves core cells");
+                        window.Height=oldHeight;Application.DoEvents();
                         Console.WriteLine("GPU count: {0}",liveCards.Length);
                         foreach(var video in liveCards){
                             Console.WriteLine("{0} {1} MHz {2} C {3} W {4}",video.Name,video.MHz,video.Celsius,video.Watts,String.Join(", ",video.Engines.Select(c=>c.Threads[0]+" "+c.Load.ToString("0.0"))));
                             Check(video.Engines.Length>0&&video.Engines.All(c=>c.Load>=0&&c.Load<=100),"engine readings on "+video.Name);
                         }
-                        window.Width=window.MinimumSize.Width;
+                        window.Width+=280;Application.DoEvents();map.Refresh();
+                        Check(targets.Keys.First().Size==coreSize,"horizontal resize preserves core cells");
+                        window.Width=window.MinimumSize.Width;Application.DoEvents();map.Refresh();
+                        Check(targets.Keys.First().Size==coreSize,"narrow layout preserves core cells");
                         Snap(small,Path.Combine(dir,"narrow.png"));
                         window.Size=expanded;
                         var reader=Read<CoreReader>(map,"reader");

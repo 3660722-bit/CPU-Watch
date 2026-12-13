@@ -135,7 +135,9 @@ namespace CpuWatch {
                 LoadColors.Paint(e,Number(shown[e.RowIndex],j),mode==1?j/2:j);
             };
             tip.SetToolTip(modes[0],Lang.T("Все процессы в выбранный момент. Выше те, у кого больше CPU или GPU.","Processes at the selected time, ranked by CPU or GPU load."));
-            grid.CellClick+=(s,e)=>{
+            ProcessMenu.Attach(grid,i=>i<shown.Count?shown[i]:null,p=>{if(mode==2)EventGraph(p);else FocusOn(p);});
+            grid.CellMouseClick+=(s,e)=>{
+                if(e.Button!=MouseButtons.Left)return;
                 if(e.RowIndex>=0&&e.RowIndex<shown.Count){
                     var row=shown[e.RowIndex];
                     if(mode==2)EventGraph(row);

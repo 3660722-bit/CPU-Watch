@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -29,6 +29,16 @@ namespace CpuWatch{
         detector.Reset();
         var a=Sampler.Read();detector.Sample(a);Thread.Sleep(2000);var b=Sampler.Read();s=detector.Sample(b);
         Check(s.Total>=0 && s.Rows.Count>0,"Windows counters");
+        using(var self=System.Diagnostics.Process.GetCurrentProcess()){
+            var me=b.Single(p=>p.Id==self.Id);
+            var row=new Entry{Name=me.Name,Pid=me.Id,Born=me.Start,First=Frame.Unix(DateTime.Now)};
+            Check(String.Equals(ProcessMenu.ImagePath(row),self.MainModule.FileName,StringComparison.OrdinalIgnoreCase),"live process image path");
+            Check(!ProcessMenu.Summary(row,false).Contains(me.Name)&&ProcessMenu.Summary(row,true).Contains(me.Name),"process report opt-in name");
+            row.Born--;
+            Check(ProcessMenu.ImagePath(row)==null,"reject recycled PID");
+            row.Born=0;
+            Check(ProcessMenu.ImagePath(row)==null,"event without creation timestamp");
+        }
         Console.WriteLine("CPU {0:F2}%, {1} processes, NV display present: {2}",s.Total,b.Count,b.Count(x=>x.Name=="NVDisplay.Container"));
         foreach(var r in s.Rows.Where(r=>r.Process.Name=="NVDisplay.Container"))Console.WriteLine("NV PID {0}, {1:F3} cores",r.Process.Id,r.Cores);
         ArchiveChecks.Test();return 0;
