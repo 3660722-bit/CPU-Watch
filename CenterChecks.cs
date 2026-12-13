@@ -51,7 +51,7 @@ namespace CpuWatch {
         }
         [STAThread] public static int Main(string[] args){
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+        Program.SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             CultureInfo.CurrentCulture=new CultureInfo("ru-RU");
             var dir=args[0];Tests(dir);
             var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CpuWatch");
@@ -68,6 +68,14 @@ namespace CpuWatch {
                         Check(lists[0].Items.Count>0,"group list");
                         Snap(w,Path.Combine(dir,"center.png"));
                         var peak=w.Controls.OfType<Button>().Single(b=>b.Text=="Пик за 5 минут");
+                        var bars=w.Controls.OfType<Bars>().Single();
+                        var original=w.Size;
+                        int plot=bars.Height,top=peak.Top,rows=lists[1].Height;
+                        foreach(int delta in new[]{210,80,320,0}){
+                            w.Size=original+new Size(delta,delta);w.Refresh();
+                            Console.WriteLine("Window delta {0}, list delta {1}",w.Height-original.Height,lists[1].Height-rows);
+                            Check(bars.Height==plot&&peak.Top==top&&bars.Bottom<=peak.Top&&lists[1].Height==rows+delta,"fixed peak chart and expanding events list "+delta);
+                        }
                         peak.PerformClick();await Task.Delay(300);
                         Check(lists[1].SelectedIndex>=0,"peak navigation");
                         w.Controls.OfType<Button>().Single(b=>b.Text=="Рядом ±2 мин").PerformClick();await Task.Delay(300);

@@ -15,10 +15,10 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.2.1.0")]
+[assembly:System.Reflection.AssemblyVersion("2.2.2.0")]
 namespace CpuWatch {
     internal static class Program {
-        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
         [STAThread] static void Main(string[] args) {
             Lang.Init(args);
 #if !STORE
@@ -95,12 +95,13 @@ namespace CpuWatch {
         }
         Center center;
         public static void OpenSnapshot(Archive archive,Signal signal){
-            using(var dialog=new Form{Text=Lang.T("CPU Watch · Снимок нагрузки","CPU Watch · Load snapshot"),AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterScreen,AutoScroll=true}){
+            using(var dialog=new Form{Text=Lang.T("CPU Watch · Снимок нагрузки","CPU Watch · Load snapshot"),AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterScreen}){
                 Ui.DarkFrame(dialog);float dpi;using(var g=dialog.CreateGraphics())dpi=g.DpiX/96f;
                 var board=new Dashboard(archive,dpi,()=>{},()=>{},dialog.Close);
                 board.SnapshotMode();
                 dialog.Controls.Add(board);
                 var bounds=Screen.PrimaryScreen.WorkingArea;
+                dialog.AutoScroll=bounds.Width<1030*dpi+24||bounds.Height<640*dpi+60;
                 dialog.ClientSize=new Size(Math.Min(board.Width,bounds.Width-24),Math.Min(board.Height,bounds.Height-60));
                 Flex.Attach(dialog,board,dpi,1030,640);
                 WindowMemory.Remember(dialog,"snapshot");
@@ -121,7 +122,7 @@ namespace CpuWatch {
             form.Text=Lang.T("CPU Watch · История нагрузки","CPU Watch · Load history");form.Icon=normal;form.BackColor=Bg;
             form.StartPosition=FormStartPosition.CenterScreen;form.FormBorderStyle=FormBorderStyle.Sizable;form.MaximizeBox=true;
             using(var g=form.CreateGraphics())dpi=g.DpiX/96f;
-            host=new MonitorPanel{Dock=DockStyle.Fill,AutoScroll=true};
+            host=new MonitorPanel{Dock=DockStyle.Fill};
             memory=new WindowMemory(folder);
             form.Controls.Add(host);
             try{archive=new Archive(folder);}catch(Exception ex){Log(Lang.T("Не удалось открыть историю · ","Could not open history · ")+ex.Message);}
@@ -208,7 +209,9 @@ namespace CpuWatch {
             switching=true;
             try{
                 var previous=form.Size;
-                bool wasMax=form.WindowState==FormWindowState.Maximized;
+                form.WindowState=FormWindowState.Normal;
+                form.MaximumSize=Size.Empty;
+                form.MaximizeBox=full;
                 if(toggleCores){
                     compact.SetCores(!compact.CoresOpen);
                     memory.ShowCores(compact.CoresOpen);
@@ -216,17 +219,21 @@ namespace CpuWatch {
                 bool map=!full&&compact.CoresOpen;
                 detailed=full;
                 var work=Screen.FromControl(form).WorkingArea;
-                form.MinimumSize=new Size(Math.Min(work.Width-12,(int)((full?1030:565)*dpi)),Math.Min(work.Height-12,(int)((full?642:map?546:362)*dpi)));
+                // Match the 804 px window at 106 DPI, including its resize frame.
+                int width=Math.Min(work.Width-12,(int)Math.Round((full?1030:728)*dpi));
+                form.MinimumSize=new Size(width,Math.Min(work.Height-12,(int)((full?642:map?546:362)*dpi)));
+                if(!full)form.MaximumSize=new Size(width,work.Height);
                 compact.MinimumSize=new Size((int)(538*dpi),(int)((map?492:300)*dpi));
                 host.Controls.Clear();dashboard.Visible=full;compact.Visible=!full;
                 host.AutoScrollPosition=Point.Empty;
+                // Never retain the previous view's virtual extent when the hardware map folds.
+                host.AutoScroll=full||work.Width<565*dpi||work.Height<(map?546:362)*dpi;
                 Control active=full?(Control)dashboard:compact;
                 active.Location=Point.Empty;host.Controls.Add(active);
                 form.Text=full?Lang.T("CPU Watch · Подробно","CPU Watch · Details"):Lang.T("CPU Watch · Кратко","CPU Watch · Compact");
-                var size=new Size((int)((full?1222:630)*dpi)+form.Width-form.ClientSize.Width,(int)((full?722:map?705:446)*dpi)+form.Height-form.ClientSize.Height);
-                if(toggleCores&&!wasMax)size=new Size(previous.Width,previous.Height+(int)((map?259:-259)*dpi));
+                var size=new Size((int)((full?1222:712)*dpi)+form.Width-form.ClientSize.Width,(int)((full?722:map?705:446)*dpi)+form.Height-form.ClientSize.Height);
+                if(toggleCores)size=new Size(width,previous.Height+(int)((map?259:-259)*dpi));
                 memory.Restore(form,ViewKey,size,dpi,!initial);
-                if(toggleCores&&wasMax)form.WindowState=FormWindowState.Maximized;
                 lastState=form.WindowState;Fit();
                 compact.MonitorCores(form.Visible&&!full);
                 if(!initial)memory.Mode(full);

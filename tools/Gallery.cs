@@ -38,6 +38,21 @@ namespace CpuWatch {
             form.ShowInTaskbar=false;form.StartPosition=FormStartPosition.Manual;
             form.Location=new Point(-24000,-20000);form.Opacity=0;form.Show();Application.DoEvents();
         }
+        static void ResizeCheck(Form w, Control content){
+            var initial=w.Size;
+            foreach(var size in new[]{initial+new Size(310,205),initial+new Size(50,35),initial}){
+                w.Size=size;w.Refresh();Application.DoEvents();
+                if(w.HorizontalScroll.Visible||w.VerticalScroll.Visible)throw new Exception("Extra scroll "+w.Text);
+                foreach(Control item in content.Controls){
+                    if(!item.Visible)continue;
+                    if(!content.ClientRectangle.Contains(item.Bounds))throw new Exception("Clipped "+item.Text);
+                    foreach(Control other in content.Controls)
+                        if(other!=item&&other.Visible&&item.Bounds.IntersectsWith(other.Bounds))
+                            throw new Exception("Overlap "+item.Text+item.Bounds+" / "+other.Text+other.Bounds);
+                }
+            }
+            Console.WriteLine("PASS resize "+content.GetType().Name+" "+w.Text);
+        }
         static void Pump(int ms){
             var until=DateTime.UtcNow.AddMilliseconds(ms);
             while(DateTime.UtcNow<until){Thread.Sleep(15);Application.DoEvents();}
@@ -56,7 +71,7 @@ namespace CpuWatch {
             d.Group();return d;
         }
         [STAThread] public static void Main(string[] args){
-            Lang.Init(args);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+            Program.SetProcessDPIAware();Lang.Init(args);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             output=args[0];Directory.CreateDirectory(output);
             var dir=Path.Combine(Path.GetTempPath(),"CPUWatch-Demo-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);var db=new Archive(dir);
@@ -80,17 +95,31 @@ namespace CpuWatch {
             using(var center=new Center(dir,db,x=>{})){
                 center.FormBorderStyle=FormBorderStyle.None;center.ClientSize=new Size(1360,850);center.SampleEvidence=()=>Demo(now);Show(center);Pump(650);
                 if(!center.Loaded)throw new Exception("Diagnostics not loaded");
-                Save(center,"anomalies");
+                ResizeCheck(center,center);Save(center,"anomalies");
+            }
+            using(var report=new ReportWindow(dir,include=>"CPU Watch")){
+                Show(report);ResizeCheck(report,report);Verify(report);
+            }
+            using(var response=ReportWindow.Response("CPU Watch")){
+                Show(response);ResizeCheck(response,response);Verify(response);
+            }
+            using(var system=new SystemView()){
+                Show(system);ResizeCheck(system,system);
+            }
+            using(var snap=new Form{AutoScaleMode=AutoScaleMode.None}){
+                var board=new Dashboard(db,1,()=>{},()=>{},snap.Close);
+                board.SnapshotMode();snap.ClientSize=board.Size;snap.Controls.Add(board);
+                Flex.Attach(snap,board,1,1030,640);Show(snap);ResizeCheck(snap,board);Verify(board);
             }
             using(var w=new Form{AutoScaleMode=AutoScaleMode.None}){
                 var panel=new Dashboard(db,1,()=>{},()=>{},()=>{});
-                w.ClientSize=panel.Size;w.Controls.Add(panel);Show(w);
+                w.ClientSize=panel.Size;w.Controls.Add(panel);panel.Dock=DockStyle.Fill;Show(w);ResizeCheck(w,panel);
                 panel.UpdateFrame(f,new Snapshot(),Lang.T("Демонстрационные данные","Sample data"),"");Pump(420);
                 panel.Controls.OfType<Timeline>().Single().Peak();Pump(360);Save(panel,"history");
             }
             using(var w=new Form{AutoScaleMode=AutoScaleMode.None}){
                 var mini=new CompactView(1,()=>{},()=>{},()=>{});
-                w.ClientSize=new Size(890,832);w.Controls.Add(mini);mini.Dock=DockStyle.Fill;
+                w.ClientSize=new Size(712,832);w.Controls.Add(mini);mini.Dock=DockStyle.Fill;
                 mini.SetCores(true);mini.SetWindow(5);Show(w);
                 mini.UpdateFrame(f,new Snapshot(),Lang.T("Демонстрационные данные","Sample data"));mini.MarkAlert(true);
                 mini.MonitorCores(true);Pump(6500);Save(mini,"hardware");mini.MonitorCores(false);

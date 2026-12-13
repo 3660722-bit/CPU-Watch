@@ -9,12 +9,40 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace CpuWatch {
+    // A 5 x 7 LED readout. Keep the actual text available to accessibility clients.
+    sealed class MatrixNumber:Label {
+        static readonly byte[][] digits={
+            new byte[]{14,17,19,21,25,17,14},new byte[]{4,12,4,4,4,4,14},
+            new byte[]{14,17,1,2,4,8,31},new byte[]{30,1,1,14,1,1,30},
+            new byte[]{2,6,10,18,31,2,2},new byte[]{31,16,16,30,1,1,30},
+            new byte[]{14,16,16,30,17,17,14},new byte[]{31,1,2,4,8,8,8},
+            new byte[]{14,17,17,14,17,17,14},new byte[]{14,17,17,15,1,1,14}
+        };
+        public MatrixNumber(){AutoSize=false;DoubleBuffered=true;ResizeRedraw=true;}
+        protected override void OnPaint(PaintEventArgs e){
+            int unit=Math.Max(2,Math.Min(Height/8,Width/Math.Max(1,Text.Length*6)));
+            int left=1,top=(Height-7*unit)/2;
+            using(var lit=new SolidBrush(ForeColor))
+            using(var unlit=new SolidBrush(Color.FromArgb(34,51,70))){
+                for(int y=0;y<7;y++)
+                    for(int x=0;x<Width/unit;x++)
+                        e.Graphics.FillRectangle(unlit,left+x*unit,top+y*unit,unit-1,unit-1);
+                foreach(char d in Text){
+                    if(d<'0'||d>'9'){left+=3*unit;continue;}
+                    for(int y=0;y<7;y++)for(int x=0;x<5;x++)
+                        if((digits[d-'0'][y]&(16>>x))!=0)
+                            e.Graphics.FillRectangle(lit,left+x*unit,top+y*unit,unit-1,unit-1);
+                    left+=6*unit;
+                }
+            }
+        }
+    }
     sealed class Bars:Control {
         public Incident Group;
         public long LeftTime,RightTime,CursorTime;
         public Action<Signal> Chosen;
         int[] counts=new int[96];
-        public Bars(){DoubleBuffered=true;BackColor=Style.Panel;Cursor=Cursors.Hand;}
+        public Bars(){DoubleBuffered=true;ResizeRedraw=true;BackColor=Style.Panel;Cursor=Cursors.Hand;}
         public void Set(Incident g,long from,long to){
             Group=g;LeftTime=from;RightTime=to;
             Array.Clear(counts,0,counts.Length);
@@ -23,21 +51,27 @@ namespace CpuWatch {
         }
         int Bin(long t){return (int)Math.Max(0,Math.Min(95,(t-LeftTime)*96/Math.Max(1,RightTime-LeftTime+1)));}
         protected override void OnMouseDown(MouseEventArgs e){
-            if(Group==null)return;
+            if(Group==null||Group.Items.Count==0)return;
             long t=LeftTime+(RightTime-LeftTime)*Math.Max(0,Math.Min(Width-24,e.X-12))/Math.Max(1,Width-24);
             Chosen(Group.Items.OrderBy(x=>Math.Abs(x.Time-t)).First());
         }
         protected override void OnPaint(PaintEventArgs e){
-            if(Group==null)return;
-            var g=e.Graphics;int max=Math.Max(1,counts.Max()),bottom=Height-Font.Height-9;
-            float dx=(Width-24)/96f;
+            if(Group==null||Group.Items.Count==0)return;
+            var g=e.Graphics;
+            int max=Math.Max(1,counts.Max()),bottom=Height-Font.Height-9;
+            if(bottom<12||Width<120)return;
+            int step=Math.Max(4,Font.Height/3),levels=Math.Max(1,(bottom-7)/step);
             using(var fill=new SolidBrush(Group.Priority>=4?Style.Warn:Style.Mint))
-            using(var dim=new SolidBrush(Style.Line)){
-                for(int i=0;i<96;i++){
-                    float h=counts[i]==0?2:Math.Max(5,(bottom-10)*counts[i]/(float)max);
-                    g.FillRectangle(counts[i]==0?dim:fill,12+i*dx,bottom-h,Math.Max(1,dx-1),h);
+            using(var dim=new SolidBrush(Color.FromArgb(32,48,66)))
+            using(var baseline=new SolidBrush(Style.Line)){
+                for(int i=0;i<counts.Length;i++){
+                    int start=12+i*(Width-24)/counts.Length,end=12+(i+1)*(Width-24)/counts.Length;
+                    int level=(int)Math.Ceiling((double)levels*counts[i]/max);
+                    for(int k=0;k<levels;k++)
+                        g.FillRectangle(k<level?fill:k==0?baseline:dim,start,bottom-(k+1)*step,Math.Max(1,end-start-1),step-1);
                 }
-                float x=12+(Bin(CursorTime)+.5f)*dx;g.DrawLine(Pens.White,x,4,x,bottom+1);
+                int x=12+(int)((Bin(CursorTime)+.5)*(Width-24)/counts.Length);
+                g.DrawLine(Pens.White,x,4,x,bottom);
             }
             for(int i=0;i<5;i++){
                 string s=Frame.Local(LeftTime+(RightTime-LeftTime)*i/4).ToString(RightTime-LeftTime<=86400?"HH:mm":"dd MMM");
@@ -86,8 +120,8 @@ namespace CpuWatch {
             string[] keys={Lang.T("Службы","Services"),Lang.T("Падения","Crashes"),Lang.T("Зависания","Hangs"),Lang.T("Рост ресурсов","Resource growth")};
             for(int i=0;i<4;i++){
                 int j=i;var panel=Ui.Place(this,new Panel{BackColor=Style.Panel,Cursor=Cursors.Hand},18+i*292,64,284,68);
-                var label=Ui.Place(panel,Ui.Label(cards[i],10,Style.Muted),12,5,263,23);
-                totals[i]=Ui.Place(panel,Ui.Label("…",16,i==0?Style.Warn:Style.Ink,true),12,28,263,34);
+                var label=Ui.Place(panel,Ui.Label(cards[i],10,Style.Ink,true),10,4,263,23);
+                totals[i]=Ui.Place(panel,new MatrixNumber{ForeColor=i==0?Style.Warn:i==1?Color.FromArgb(255,139,138):i==2?Color.FromArgb(191,168,255):Style.Mint,AccessibleName=cards[i]},10,28,263,34);
                 EventHandler choose=(s,e)=>{search.Clear();types.SelectedItem=keys[j];};
                 panel.Click+=choose;totals[i].Click+=choose;label.Click+=choose;
             }
@@ -96,7 +130,7 @@ namespace CpuWatch {
             search=Ui.Place(this,new TextBox{BackColor=Style.Line,ForeColor=Style.Ink,BorderStyle=BorderStyle.FixedSingle,Text=query},264,149,155,30);
             Ui.Place(this,Ui.Button("×",()=>{types.SelectedIndex=0;search.Clear();}),425,146,31,30);
             search.TextChanged+=(s,e)=>Filter();types.SelectedIndexChanged+=(s,e)=>Filter();
-            groups=Ui.Place(this,Box(60),18,188,438,491);groups.DrawItem+=DrawGroup;
+            groups=Ui.Place(this,Box(51),18,188,438,491);groups.DrawItem+=DrawGroup;
             groups.SelectedIndexChanged+=(s,e)=>{if(!setting)Choose();};
             headline=Ui.Place(this,Ui.Label(Lang.T("Читаю журналы Windows…","Reading Windows logs…"),15,Style.Ink,true),480,139,696,40);
             sub=Ui.Place(this,Ui.Label("",9,Style.Muted),481,179,696,23);
@@ -109,16 +143,18 @@ namespace CpuWatch {
             }};
             curve.Zoom=curve.Pick;curve.WheelZoom=(t,d)=>{};
             bars.Chosen=x=>{around=false;FillRows(x);};
-            peak=Ui.Place(this,Ui.Button(Lang.T("Пик за 5 минут","Peak in 5 min"),()=>{around=false;FillRows(group.Items.First(x=>x.Time==group.PeakTime));}),480,375,162,32);
-            related=Ui.Place(this,Ui.Button(Lang.T("Рядом ±2 мин","Nearby ±2 min"),()=>{around=!around;FillRows(point);}),651,375,162,32);
-            caption=Ui.Place(this,Ui.Label("",9,Style.Muted),827,374,350,34);
-            rows=Ui.Place(this,Box(27),480,415,698,108);rows.DrawItem+=DrawRow;rows.SelectedIndexChanged+=(s,e)=>{if(!setting)SelectSignal();};
-            when=Ui.Place(this,Ui.Label("",10,Style.Mint,true),481,528,694,26);
-            details=Ui.Place(this,Ui.Label("",9.5f,Style.Ink),481,555,694,50);
-            hint=Ui.Place(this,Ui.Label("",9.5f,Style.Muted),481,607,694,70);
-            status=Ui.Place(this,Ui.Label(Lang.T("Локальная проверка","Local analysis"),9,Style.Muted),18,688,742,40);
-            load=Ui.Place(this,Ui.Button(Lang.T("К графику","View graph"),()=>navigate(point)),798,690,170,38);
-            report=Ui.Place(this,Ui.Button(Lang.T("Отчёт и ИИ","Report and AI"),ShowReport,true),978,690,200,38);
+            peak=Ui.Place(this,Ui.Button(Lang.T("Пик за 5 минут","Peak in 5 min"),()=>{around=false;FillRows(group.Items.First(x=>x.Time==group.PeakTime));}),480,372,155,32);
+            related=Ui.Place(this,Ui.Button(Lang.T("Рядом ±2 мин","Nearby ±2 min"),()=>{around=!around;FillRows(point);}),641,372,155,32);
+            caption=Ui.Place(this,Ui.Label("",9,Style.Muted),808,372,370,32);
+            rows=Ui.Place(this,Box(25),480,411,698,142);rows.DrawItem+=DrawRow;rows.SelectedIndexChanged+=(s,e)=>{if(!setting)SelectSignal();};
+            when=Ui.Place(this,Ui.Label("",10,Style.Mint,true),481,557,694,23);
+            details=Ui.Place(this,Ui.Label("",9.5f,Style.Ink),481,581,694,48);
+            hint=Ui.Place(this,Ui.Label("",9.5f,Style.Muted),481,631,694,47);
+            status=Ui.Place(this,Ui.Label(Lang.T("Локальная проверка","Local analysis"),9,Style.Muted),18,685,766,36);
+            load=Ui.Place(this,Ui.Button(Lang.T("К графику","View graph"),()=>navigate(point)),798,685,170,36);
+            report=Ui.Place(this,Ui.Button(Lang.T("Отчёт и ИИ","Report and AI"),ShowReport,true),974,685,204,36);
+            when.TextAlign=details.TextAlign=hint.TextAlign=ContentAlignment.TopLeft;
+            caption.TextAlign=ContentAlignment.MiddleRight;
             Disable();Shown+=(s,e)=>Reload();FormClosed+=(s,e)=>{if(token!=null)token.Cancel();};
             ResumeLayout(true);
             Flex.Window(this,1196,742,true);

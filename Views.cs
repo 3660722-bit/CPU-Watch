@@ -213,7 +213,7 @@ namespace CpuWatch {
             item.SetBounds(S(x),S(y),S(w),S(h));item.Anchor=anchor;Controls.Add(item);return item;
         }
         public CompactView(float scale,Action log,Action task,Action hide){
-            dpi=scale;Size=new Size(S(630),S(446));BackColor=Style.Bg;Font=new Font("Segoe UI",9.5f);
+            dpi=scale;Size=new Size(S(630),S(446));BackColor=Style.Bg;Font=new Font("Consolas",9.5f);
             var tl=AnchorStyles.Top|AnchorStyles.Left;
             var tr=AnchorStyles.Top|AnchorStyles.Right;
             var bl=AnchorStyles.Bottom|AnchorStyles.Left;
@@ -236,9 +236,9 @@ namespace CpuWatch {
                 int seconds=(int)interval.Value;
                 map.SetPeriod(seconds);WindowChanged(seconds);
             };
-            list=Place(new ProcessGrid{ReadOnly=true,VirtualMode=true,MultiSelect=false,BackgroundColor=Style.Panel,RowHeadersVisible=false,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,AllowUserToResizeColumns=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,BorderStyle=BorderStyle.None,EnableHeadersVisualStyles=false,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,GridColor=Style.Line},17,83,596,266,tl);
+            list=Place(new ProcessGrid{ScrollBars=ScrollBars.Vertical,ReadOnly=true,VirtualMode=true,MultiSelect=false,BackgroundColor=Style.Panel,RowHeadersVisible=false,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,AllowUserToResizeColumns=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,BorderStyle=BorderStyle.None,EnableHeadersVisualStyles=false,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,GridColor=Style.Line},17,83,596,266,tl);
             list.ColumnHeadersHeight=S(31);list.RowTemplate.Height=S(26);
-            list.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{ForeColor=Style.Ink,BackColor=Style.Line,SelectionForeColor=Style.Ink,SelectionBackColor=Style.Line,Font=new Font("Segoe UI",9)};
+            list.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{ForeColor=Style.Ink,BackColor=Style.Line,SelectionForeColor=Style.Ink,SelectionBackColor=Style.Line,Font=new Font("Consolas",9)};
             list.DefaultCellStyle=new DataGridViewCellStyle{BackColor=Style.Panel,ForeColor=Style.Ink,SelectionBackColor=Color.FromArgb(40,64,85),SelectionForeColor=Style.Ink,Font=new Font("Consolas",9.5f),Padding=new Padding(3,0,3,0)};
             list.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(25,37,56);
             string[] headings={Lang.T("Процесс","Process"),"PID","CPU","GPU",Lang.T("Ядер","Cores"),Lang.T("≥ 0,85","≥ 0.85")};
@@ -299,7 +299,7 @@ namespace CpuWatch {
         public void UpdateFrame(Frame frame,Snapshot snap,string message){
             cpu.Set(frame.T,frame.V[0]);gpu.Set(frame.T,frame.V[1]);
             int active=snap.Rows.Count(x=>x.Alerted);
-            status.Text=message!=""?message:active>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+active:frame.V[0]<0?Lang.T("Собираю первый интервал · 10 секунд","Collecting first sample · 10 seconds"):Lang.T("Двойной щелчок открывает график","Double-click a process for its graph");
+            status.Text=message!=""?message:active>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+active:frame.V[0]<0?Lang.T("Собираю первый интервал · 10 секунд","Collecting first sample · 10 seconds"):Lang.T("Двойной щелчок → график","Double-click → graph");
             status.ForeColor=message!=""||active>0?Style.Warn:Style.Muted;
             stamp.Text=Frame.Local(frame.T).ToString("HH:mm:ss")+"   ·   "+frame.Rows.Count+Lang.T(" процессов   ·   ОЗУ "," processes   ·   RAM ")+Style.Format(frame.V[2],2)+"   ·   VRAM "+Style.Format(frame.V[3],3);
             rows=frame.Rows;history=snap.Rows.ToDictionary(x=>x.Process.Key);Order();
@@ -348,12 +348,17 @@ namespace CpuWatch {
             var original=form.ClientSize;
             var limits=Screen.FromControl(form).WorkingArea;
             double scale=(double)original.Width/designWidth;
+            // WinForms may scale an owner-drawn list height twice at fractional DPI.
+            if(center)foreach(var box in form.Controls.OfType<ListBox>())
+                box.Height=(int)Math.Round((box.Left<462*scale?491:142)*scale);
             var initial=form.Controls.Cast<Control>().ToDictionary(c=>c,c=>c.Bounds);
-            form.MinimumSize=new Size(Math.Min(limits.Width-16,original.Width+16),Math.Min(limits.Height-16,original.Height+38));
+            var frame=form.Size-form.ClientSize;
+            form.AutoScroll=original.Width+frame.Width>limits.Width-16||original.Height+frame.Height>limits.Height-16;
+            form.MinimumSize=new Size(Math.Min(limits.Width-16,original.Width+frame.Width),Math.Min(limits.Height-16,original.Height+frame.Height));
             form.ClientSizeChanged+=(s,e)=>{
                 if(form.WindowState==FormWindowState.Minimized||form.IsDisposed)return;
                 int dw=Math.Max(0,form.ClientSize.Width-original.Width),dh=Math.Max(0,form.ClientSize.Height-original.Height);
-                int left=(int)(dw*.31),chart=(int)(dh*.42);
+                int left=(int)(dw*.31);
                 form.SuspendLayout();
                 try{
                     foreach(var pair in initial){
@@ -373,17 +378,16 @@ namespace CpuWatch {
                             }else{
                                 r.X+=left;
                                 if(!(c is Button))r.Width+=dw-left;
-                                if(c is Bars||c is Timeline)r.Height+=chart;
-                                else if(c is ListBox){r.Y+=chart;r.Height+=dh-chart;}
+                                // Keep the diagnostics chart and its controls together. Only the list grows vertically.
+                                if(c is ListBox)r.Height+=dh;
                                 else if(y>520)r.Y+=dh;
-                                else if(y>365)r.Y+=chart;
                             }
                         }else{
                             if(c is TextBox){r.Width+=dw;r.Height+=dh;}
                             else{
                                 if(y>=420)r.Y+=dh;
                                 if(x>450)r.X+=dw;
-                                if(c is Label&&x<40&&y>=420)r.Width+=dw;
+                                if(c is Label&&r.Width>original.Width/2&&y>=420)r.Width+=dw;
                                 if(c is ComboBox)r.Width+=dw;
                             }
                         }

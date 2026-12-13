@@ -23,7 +23,7 @@ namespace CpuWatch {
 
 #if STORE
             traffic=new Button();traffic.Visible=false;Controls.Add(traffic);
-            text.Height+=140;
+            text.Height+=76;
 #else
             Ui.Place(this,Ui.Label(Lang.T("Трафик приложений · только объём передачи и PID. Для записи на 60 секунд Windows запросит подтверждение. Адреса и содержимое пакетов не сохраняются.","App traffic records transfer volumes and PIDs. Windows will ask for permission for a 60-second capture. Addresses and packet contents are not saved."),10,Style.Muted),20,430,813,62);
             traffic=Ui.Place(this,Ui.Button(Lang.T("Трафик программ · 60 с","App traffic · 60 s"),Traffic,true),20,510,236,42);

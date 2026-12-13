@@ -13,11 +13,12 @@ namespace CpuWatch {
     class Ui {
         public static Button Button(string text,Action click,bool focus=false){
             var b=new Button{Text=text,FlatStyle=FlatStyle.Flat,BackColor=focus?Style.Mint:Style.Line,ForeColor=focus?Style.Bg:Style.Ink,Cursor=Cursors.Hand,UseMnemonic=false};
-            b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=focus?Color.FromArgb(129,249,221):Color.FromArgb(58,88,112);
+            b.Font=new Font("Consolas",9.5f,FontStyle.Bold);
+            b.FlatAppearance.BorderSize=1;b.FlatAppearance.BorderColor=focus?Style.Mint:Color.FromArgb(66,94,116);b.FlatAppearance.MouseOverBackColor=focus?Color.FromArgb(129,249,221):Color.FromArgb(58,88,112);
             b.Click+=(s,e)=>click();return b;
         }
         public static Label Label(string text,float size,Color color,bool strong=false){
-            return new Label{Text=text,UseMnemonic=false,ForeColor=color,Font=new Font("Segoe UI",size,strong?FontStyle.Bold:FontStyle.Regular),AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
+            return new Label{Text=text,UseMnemonic=false,ForeColor=color,Font=new Font("Consolas",size,strong?FontStyle.Bold:FontStyle.Regular),AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
         }
         public static T Place<T>(Control parent,T control,int x,int y,int w,int h)where T:Control{
             control.SetBounds(x,y,w,h);parent.Controls.Add(control);return control;
@@ -36,7 +37,7 @@ namespace CpuWatch {
         }
         public static void Setup(Form f,string title,int width,int height){
             DarkFrame(f);f.SuspendLayout();f.Text=title;f.StartPosition=FormStartPosition.CenterScreen;
-            f.Font=new Font("Segoe UI",10);f.BackColor=Style.Bg;f.ForeColor=Style.Ink;
+            f.Font=new Font("Consolas",10);f.BackColor=Style.Bg;f.ForeColor=Style.Ink;
             f.AutoScaleDimensions=new SizeF(96,96);f.AutoScaleMode=AutoScaleMode.Dpi;
             f.ClientSize=new Size(width,height);f.AutoScroll=true;
         }
@@ -128,6 +129,15 @@ namespace CpuWatch {
                 else status.Text=Lang.T("Локальных моделей не найдено.","No local models found.");
             }catch(Exception){if(!IsDisposed)status.Text=Lang.T("Ollama на 127.0.0.1:11434 не отвечает. Доступен локальный разбор CPU Watch.","Ollama at 127.0.0.1:11434 is not responding. CPU Watch local analysis is available.");}
         }
+        internal static Form Response(string answer){
+            var window=new Form();
+            Ui.Setup(window,Lang.T("CPU Watch · Ответ Ollama","CPU Watch · Ollama response"),740,510);
+            window.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,Font=new Font("Consolas",11),ScrollBars=ScrollBars.Vertical,BackColor=Style.Panel,ForeColor=Style.Ink,Text=answer.Replace("\r\n","\n").Replace("\n","\r\n")});
+            window.AutoScroll=false;window.MinimumSize=new Size(360,240);
+            window.ResumeLayout(true);
+            WindowMemory.Remember(window,"response");
+            return window;
+        }
         async void Analyze(){
             if(current!=null||models.SelectedIndex<0)return;
             ask.Enabled=names.Enabled=models.Enabled=false;
@@ -138,11 +148,7 @@ namespace CpuWatch {
                 if(IsDisposed)return;
                 var answer=Convert.ToString(result["response"]);if(String.IsNullOrWhiteSpace(answer))throw new InvalidDataException();
                 status.Text=Lang.T("Ответ модели — гипотеза. Проверьте выводы по измерениям.","Model output is a hypothesis. Verify conclusions against the measurements.");
-                using(var window=new Form()){
-                    Ui.Setup(window,Lang.T("CPU Watch · Ответ Ollama","CPU Watch · Ollama response"),740,510);
-                    window.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,Font=new Font("Segoe UI",11),ScrollBars=ScrollBars.Vertical,BackColor=Style.Panel,ForeColor=Style.Ink,Text=answer.Replace("\r\n","\n").Replace("\n","\r\n")});
-                    window.ResumeLayout(true);window.ShowDialog(this);
-                }
+                using(var window=Response(answer))window.ShowDialog(this);
             }catch(Exception){if(!IsDisposed)status.Text=Lang.T("Не удалось получить ответ Ollama. Проверьте модель и доступную память.","No response from Ollama. Check the model and available memory.");}
             finally{if(!IsDisposed)ask.Enabled=names.Enabled=models.Enabled=true;}
         }

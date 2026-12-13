@@ -2,7 +2,7 @@
 
 **Find out what slowed Windows down, even after the spike is gone.**
 
-[Download for Windows x64](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.2.1/CPU-Watch-2.2.1-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download for Windows x64](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.2.2/CPU-Watch-2.2.2-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 CPU Watch runs in the tray and flags unusual process activity. Open **Anomalies** to see repeating crashes, service failures, hangs and resource growth. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
@@ -39,7 +39,7 @@ Click a peak to see the processes observed at that time. Double-click a process 
 
 ![Core and GPU map with sample processes](media/en/hardware.png)
 
-Open the hardware map in compact mode. Change its averaging window from 1 to 300 seconds to reuse recent samples. The core cells keep their size as you resize the window. A wider view can fit more cores per row. Closing the map stops detailed core and GPU polling. Process history continues in the tray.
+Open the hardware map in compact mode. Change its averaging window from 1 to 300 seconds to reuse recent samples. The core cells keep their size as you resize the window. Compact mode has a fixed width and remembers the height separately with the map open or closed. Closing the map stops detailed core and GPU polling. Process history continues in the tray.
 
 ## Run it
 

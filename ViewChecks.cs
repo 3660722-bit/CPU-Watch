@@ -10,6 +10,12 @@ namespace CpuWatch{
  class ViewChecks{
     static void Check(bool ok,string msg){Console.WriteLine((ok?"PASS ":"FAIL ")+msg);if(!ok)throw new Exception(msg);}
     static T Read<T>(object target,string field){return (T)target.GetType().GetField(field,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(target);}
+    static void CheckCompact(Form form,CompactView small,DataGridView grid){
+        var host=(Panel)small.Parent;
+        Check(!form.MaximizeBox&&form.MinimumSize.Width==form.MaximumSize.Width&&form.Width==form.MinimumSize.Width,"fixed compact width");
+        Check(!host.VerticalScroll.Visible&&!host.HorizontalScroll.Visible&&small.Bounds==host.ClientRectangle,"no empty viewport scrolling");
+        Check(grid.ScrollBars==ScrollBars.Vertical&&!grid.Controls.OfType<HScrollBar>().Any(x=>x.Visible)&&grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible)<=grid.ClientSize.Width-(grid.Controls.OfType<VScrollBar>().Any(x=>x.Visible)?SystemInformation.VerticalScrollBarWidth:0),"all compact columns fit");
+    }
     static void CheckMenu(){
         using(var host=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-2000,-2000)})
         using(var grid=new ProcessGrid{AllowUserToAddRows=false,ReadOnly=true,Dock=DockStyle.Fill})
@@ -36,7 +42,7 @@ namespace CpuWatch{
     static void Hit(Control c,string s){c.Controls.OfType<Button>().Single(x=>x.Text.Contains(s)).PerformClick();Application.DoEvents();}
     [STAThread]public static int Main(string[] args){
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+        Program.SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         CultureInfo.CurrentCulture=new CultureInfo("ru-RU");
         var dir=args[0];
         Size brief=Size.Empty,full=Size.Empty,expanded=Size.Empty;
@@ -90,12 +96,14 @@ namespace CpuWatch{
                         Check((string)table[3,0].Value=="56,78%"&&table[2,0].InheritedStyle.ForeColor!=table[3,0].InheritedStyle.ForeColor,"GPU and CPU tints");
                         Snap(small,Path.Combine(dir,"compact.png"));
                         window.Size=new Size(window.Width+138,window.Height+90);Application.DoEvents();brief=window.Size;
+                        CheckCompact(window,small,table);
                         Hit(small,"Ядра");
                         var map=small.Controls.OfType<CoreMap>().Single();
                         var accessible=small.AccessibilityObject;
                         Check(accessible.GetChildCount()==small.Controls.Cast<Control>().Count(c=>c.Visible)&&Enumerable.Range(0,accessible.GetChildCount()).Select(i=>accessible.GetChild(i)).Contains(table.AccessibilityObject),"visible controls are accessible");
                         Check(map.Visible&&small.CoresOpen&&window.Height>brief.Height&&table.Top>=map.Bottom,"map expands compact view");
                         window.Size=new Size(window.Width+40,window.Height+51);Application.DoEvents();expanded=window.Size;
+                        CheckCompact(window,small,table);
                         var limit=DateTime.Now.AddSeconds(16);
                         CoreInfo[] cores;
                         do{
@@ -154,6 +162,7 @@ namespace CpuWatch{
                         Hit(small,"Ядра");
                         Check(Read<GpuReader>(map,"gpu")==null&&Read<CoreHistory[]>(map,"gpuHistory").Length==0,"stop GPU and release its history");
                         Check(!map.Visible&&Read<CoreHistory>(map,"history")==null&&!Read<System.Windows.Forms.Timer>(map,"timer").Enabled&&window.Size==brief,"stop when folded and restore");
+                        CheckCompact(window,small,table);
                         Hit(small,"Ядра");Check(window.Size==expanded,"remember own map size");
                         Hit(small,"Ядра");
                         Hit(small,"Подробнее");
@@ -175,11 +184,11 @@ namespace CpuWatch{
                         Hit(large,"Кратко");Check(window.Size==brief,"restore compact size on restart");
                     }
                     if(turn==1){
-                        window.WindowState=FormWindowState.Maximized;Application.DoEvents();
+                        window.Width-=100;Application.DoEvents();
                         Hit(small,"Подробнее");Hit(large,"Кратко");Application.DoEvents();
-                        Check(window.WindowState==FormWindowState.Maximized,"maximized state for compact only");
+                        CheckCompact(window,small,small.Controls.OfType<DataGridView>().Single());
                         window.WindowState=FormWindowState.Normal;Application.DoEvents();
-                        Check(window.Size==brief,"restore normal size after maximizing");
+                        Check(window.Size==brief,"restore fixed width after switching");
                         Check(small.Controls.OfType<SecondsBox>().Single().Value==6,"persist manual interval across views");
                         Hit(small,"Ядра");
                         Hit(small,"Подробнее");

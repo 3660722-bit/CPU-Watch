@@ -53,9 +53,9 @@ namespace CpuWatch {
                 }
             }catch(IOException){}catch(UnauthorizedAccessException){}
             form.WindowState=FormWindowState.Normal;form.StartPosition=FormStartPosition.Manual;
-            w=Math.Min(work.Width,Math.Max(form.MinimumSize.Width,w));h=Math.Min(work.Height,Math.Max(form.MinimumSize.Height,h));
+            w=Math.Min(form.MaximumSize.Width>0?form.MaximumSize.Width:work.Width,Math.Max(form.MinimumSize.Width,w));h=Math.Min(work.Height,Math.Max(form.MinimumSize.Height,h));
             form.Bounds=new Rectangle(Math.Max(work.Left,Math.Min(work.Right-w,mid.X-w/2)),Math.Max(work.Top,Math.Min(work.Bottom-h,mid.Y-h/2)),w,h);
-            if(max)form.WindowState=FormWindowState.Maximized;
+            if(max&&form.MaximizeBox)form.WindowState=FormWindowState.Maximized;
         }
         public static void Remember(Form form,string id){
             if(Application.ExecutablePath.EndsWith("Checks.exe",StringComparison.OrdinalIgnoreCase))return;
