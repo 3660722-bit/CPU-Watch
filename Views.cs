@@ -1,0 +1,393 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Drawing;
+using System.Windows.Forms;
+using System.Collections.Generic;
+namespace CpuWatch {
+    // The stock WinForms accessible row computes its Y via all preceding
+    // siblings. On a full process list, a bounds sweep can starve the UI thread.
+    // Both read-only grids have fixed row heights and no hidden or frozen rows.
+    sealed class ProcessGrid:DataGridView {
+        public ProcessGrid(){
+            DoubleBuffered=true;
+            RowTemplate=new ProcessRow();
+        }
+        protected override AccessibleObject CreateAccessibilityInstance(){return new GridInfo(this);}
+        sealed class GridInfo:DataGridViewAccessibleObject {
+            readonly ProcessGrid grid;
+            public GridInfo(ProcessGrid owner):base(owner){grid=owner;}
+            public override AccessibleObject GetChild(int index){
+                int row=index-(grid.ColumnHeadersVisible?1:0);
+                // Process rows are sorted in the model, in display order. Keep native headers and scroll bars.
+                if(row>=0&&row<grid.RowCount)return grid.Rows[row].AccessibilityObject;
+                return base.GetChild(index);
+            }
+        }
+        internal static Rectangle ScreenBounds(DataGridView grid,int row,int column){
+            if(grid==null||grid.IsDisposed||!grid.IsHandleCreated||!grid.Visible||
+                row<0||row>=grid.RowCount||column>=grid.ColumnCount)return Rectangle.Empty;
+            int first=grid.FirstDisplayedScrollingRowIndex;
+            if(first<0||row<first||row-first>grid.ClientSize.Height/Math.Max(1,grid.RowTemplate.Height)+1)
+                return Rectangle.Empty;
+            Rectangle area=column<0?grid.GetRowDisplayRectangle(row,true):grid.GetCellDisplayRectangle(column,row,true);
+            return area.Width>0&&area.Height>0?grid.RectangleToScreen(area):Rectangle.Empty;
+        }
+        sealed class ProcessRow:DataGridViewRow {
+            public ProcessRow(){}
+            protected override AccessibleObject CreateAccessibilityInstance(){return new RowInfo(this);}
+            sealed class RowInfo:DataGridViewRowAccessibleObject {
+                readonly DataGridViewRow row;
+                public RowInfo(DataGridViewRow owner):base(owner){row=owner;}
+                // Preserve row discovery and direct cell access. Only enumerate realized cells.
+                public override int GetChildCount(){
+                    return row.DataGridView==null||row.Index<0||!row.Displayed?0:base.GetChildCount();
+                }
+                public override Rectangle Bounds { get{return ScreenBounds(row.DataGridView,row.Index,-1);} }
+            }
+        }
+        public sealed class ProcessCell:DataGridViewTextBoxCell {
+            protected override AccessibleObject CreateAccessibilityInstance(){return new CellInfo(this);}
+            sealed class CellInfo:DataGridViewTextBoxCellAccessibleObject {
+                readonly DataGridViewCell cell;
+                public CellInfo(DataGridViewCell owner):base(owner){cell=owner;}
+                public override Rectangle Bounds { get{return ScreenBounds(cell.DataGridView,cell.RowIndex,cell.ColumnIndex);} }
+            }
+        }
+    }
+
+    static class LoadColors {
+        public static long Peak(Entry p){return Math.Max(p.V[0],p.V[1]);}
+        public static void Column(DataGridViewColumn col,int resource){
+            Color tone=Style.Tones[resource];
+            col.DefaultCellStyle.ForeColor=col.DefaultCellStyle.SelectionForeColor=tone;
+            col.HeaderCell.Style.ForeColor=col.HeaderCell.Style.SelectionForeColor=tone;
+            col.HeaderCell.Style.BackColor=col.HeaderCell.Style.SelectionBackColor=resource==0?Color.FromArgb(24,65,67):Color.FromArgb(52,44,83);
+        }
+        public static void Paint(DataGridViewCellPaintingEventArgs e,long value,int resource){
+            if(value<0)return;
+            var r=e.CellBounds;var color=Style.Tones[resource];
+            e.PaintBackground(e.ClipBounds,true);
+            using(var wash=new SolidBrush(Color.FromArgb(15,color)))
+            using(var ink=new SolidBrush(Color.FromArgb(45,color))){
+                e.Graphics.FillRectangle(wash,r.X,r.Y,r.Width,r.Height-1);
+                int width=(int)Math.Round(r.Width*Math.Min(1,value/10000.0));
+                if(width>0)e.Graphics.FillRectangle(ink,r.X,r.Y,width,r.Height-1);
+            }
+            e.PaintContent(e.ClipBounds);e.Handled=true;
+        }
+        public static void Brand(Control label){
+            label.Padding=new Padding(label.Height*4/5,0,0,0);
+            label.Paint+=(s,e)=>{
+                int u=Math.Max(1,label.Height/15),x=u,y=label.Height/2+4*u;
+                int[] bars={3,7,5,9,4};
+                for(int i=0;i<bars.Length;i++)using(var b=new SolidBrush(Style.Tones[i<3?0:1]))
+                    e.Graphics.FillRectangle(b,x+i*u*2,y-bars[i]*u,u+1,bars[i]*u);
+            };
+        }
+    }
+    sealed class Pulse:Control{
+        readonly int metric;
+        readonly Queue<long> values=new Queue<long>();
+        long time=-1;
+        public Pulse(int index){
+            DoubleBuffered=true;ResizeRedraw=true;metric=index;BackColor=Style.Panel;
+            ForeColor=Style.Tones[index];Font=new Font("Consolas",11,FontStyle.Bold);
+            Set(-1,-1);
+        }
+        public void Set(long t,long load){
+            if(t!=time){if(values.Count==26)values.Dequeue();values.Enqueue(load);time=t;}
+            Text=Style.Titles[metric]+" "+Style.Format(load,metric);Invalidate();
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            int n=Math.Max(2,Height/11),w=Width-4*n;
+            using(var b=new SolidBrush(ForeColor)){
+                e.Graphics.FillRectangle(b,0,n,Math.Max(2,n-1),Height-2*n);
+                var r=new Rectangle(n*2,0,w,Height);
+                TextRenderer.DrawText(e.Graphics,Text,Font,r,ForeColor,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
+                int graphWidth=Math.Min(w/3,w-TextRenderer.MeasureText(Text,Font).Width);
+                if(graphWidth<20)return;
+                int bottom=Height-2*n;
+                using(var line=new Pen(Style.Line))e.Graphics.DrawLine(line,r.Right-graphWidth,bottom,r.Right,bottom);
+                if(values.Count==0)return;
+                long high=Math.Max(500,values.Max());
+                int step=Math.Max(2,graphWidth/15),i=0;
+                foreach(long v in values.Reverse().Take(graphWidth/step)){
+                    if(v>=0){int h=Math.Max(1,(int)(v*(Height-4*n)/high));e.Graphics.FillRectangle(b,r.Right-(i+1)*step,bottom-h,step-1,h);}
+                    i++;
+                }
+            }
+        }
+    }
+    // Give accessibility clients direct access to the existing children. The
+    // legacy reordered MSAA enumerator repeatedly marshals every sibling HWND.
+    class MonitorPanel:Panel {
+        sealed class Children:ControlAccessibleObject {
+            readonly MonitorPanel panel;
+            public Children(MonitorPanel p):base(p){panel=p;}
+            public override int GetChildCount(){
+                int n=0;
+                foreach(Control c in panel.Controls)if(c.Visible)n++;
+                return n;
+            }
+            public override AccessibleObject GetChild(int index){
+                foreach(Control c in panel.Controls)if(c.Visible&&index--==0)return c.AccessibilityObject;
+                return null;
+            }
+            public override AccessibleObject Parent {get{return panel.Parent==null?base.Parent:panel.Parent.AccessibilityObject;}}
+        }
+        protected override AccessibleObject CreateAccessibilityInstance(){return new Children(this);}
+    }
+    sealed class SecondsBox:NumericUpDown {
+        public SecondsBox(){
+            Minimum=1;Maximum=300;Increment=1;Value=1;
+            Font=new Font("Consolas",11,FontStyle.Bold);
+            BackColor=Style.Panel;ForeColor=Style.Mint;
+            TextAlign=HorizontalAlignment.Center;BorderStyle=BorderStyle.FixedSingle;
+            AccessibleName=Lang.T("Обновление карты ядер в секундах","Map refresh interval in seconds");
+            UpdateEditText();
+        }
+        protected override void UpdateEditText(){
+            if(UserEdit)ParseEditText();
+            ChangingText=true;Text=Value.ToString("000");
+        }
+        protected override void OnMouseWheel(MouseEventArgs e){
+            if(e.Delta>0)UpButton();else if(e.Delta<0)DownButton();
+            var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;
+        }
+    }
+    sealed class CompactView:MonitorPanel {
+        readonly Label status,stamp;
+        readonly Pulse cpu,gpu;
+        readonly DataGridView list;
+        readonly CoreMap map;
+        readonly Button cores,alerts;
+        public Action Diagnose=delegate{};
+        public void MarkAlert(bool pending){
+            alerts.Text=pending?Lang.T("! Аномалии","! Anomalies"):Lang.T("Аномалии","Anomalies");
+            alerts.BackColor=pending?Style.Warn:Style.Line;
+            alerts.ForeColor=pending?Style.Bg:Style.Mint;
+        }
+        readonly Label meanTitle,meanValue;
+        readonly SecondsBox interval;
+        readonly ThermalButton temperature;
+        public Action<int> WindowChanged=delegate{};
+        public void SetWindow(int seconds){interval.Value=seconds;}
+        public Action ToggleCores=delegate{};
+        public bool CoresOpen {get;private set;}
+        public void MonitorCores(bool active){map.SetActive(active&&CoresOpen);temperature.SetActive(active&&CoresOpen);}
+        public void SetCores(bool open){
+            CoresOpen=open;
+            cores.Text=open?Lang.T("Ядра + GPU  ▴","Cores + GPU  ▴"):Lang.T("Ядра + GPU  ▾","Cores + GPU  ▾");
+            cores.BackColor=open?Style.Mint:Style.Line;
+            cores.ForeColor=open?Style.Bg:Style.Ink;
+            cores.FlatAppearance.MouseOverBackColor=open?Color.FromArgb(129,249,221):Color.FromArgb(58,88,112);
+            temperature.Visible=meanTitle.Visible=interval.Visible=meanValue.Visible=map.Visible=open;
+            PositionMap();
+        }
+        protected override void OnLayout(LayoutEventArgs e){
+            base.OnLayout(e);
+            if(map!=null&&list!=null&&stamp!=null)PositionMap();
+        }
+        void PositionMap(){
+            int room=stamp.Top-S(88);
+            int height=CoresOpen?Math.Max(S(100),Math.Min(room-S(136),S(334)+Math.Max(0,room-S(526))/3)):0;
+            int top=S(83)+(CoresOpen?height+S(41):0);
+            if(CoresOpen){
+                map.SetBounds(S(17),S(83),ClientSize.Width-2*S(17),height);
+                int y=map.Bottom+S(1);
+                meanTitle.SetBounds(S(18),y,S(99),S(31));
+                interval.SetBounds(S(119),y+S(3),S(78),S(28));
+                meanValue.SetBounds(S(205),y,S(45),S(31));
+                temperature.SetBounds(ClientSize.Width-S(251),y+S(2),S(234),S(27));
+            }
+            list.SetBounds(S(17),top,ClientSize.Width-2*S(17),Math.Max(0,stamp.Top-S(5)-top));
+        }
+        List<Entry> rows=new List<Entry>();
+        Dictionary<string,Load> history=new Dictionary<string,Load>();
+        int sort=-1;bool descending=true;
+        public Action<Instance> Expand=delegate{};
+        readonly float dpi;
+        int S(int n){return (int)Math.Round(n*dpi);}
+        T Place<T>(T item,int x,int y,int w,int h,AnchorStyles anchor)where T:Control{
+            item.SetBounds(S(x),S(y),S(w),S(h));item.Anchor=anchor;Controls.Add(item);return item;
+        }
+        public CompactView(float scale,Action log,Action task,Action hide){
+            dpi=scale;Size=new Size(S(630),S(446));BackColor=Style.Bg;Font=new Font("Segoe UI",9.5f);
+            var tl=AnchorStyles.Top|AnchorStyles.Left;
+            var tr=AnchorStyles.Top|AnchorStyles.Right;
+            var bl=AnchorStyles.Bottom|AnchorStyles.Left;
+            var br=AnchorStyles.Bottom|AnchorStyles.Right;
+            var brand=Place(Ui.Label("CPU WATCH",14,Style.Ink,true),16,8,185,39,tl);
+            LoadColors.Brand(brand);
+            cpu=Place(new Pulse(0),287,9,153,38,tr);
+            gpu=Place(new Pulse(1),447,9,166,38,tr);
+            status=Place(Ui.Label(Lang.T("Первый замер через 10 секунд","First sample in 10 seconds"),9,Style.Muted),17,49,306,28,tl|tr);
+            alerts=Place(Ui.Button("",()=>Diagnose()),333,51,136,26,tr);
+            MarkAlert(false);
+            cores=Place(Ui.Button(Lang.T("Ядра + GPU  ▾","Cores + GPU  ▾"),()=>ToggleCores()),477,51,136,26,tr);
+            map=Place(new CoreMap(scale){Visible=false},17,83,596,218,tl);
+            meanTitle=Place(Ui.Label(Lang.T("Обновление","Refresh"),9.5f,Style.Ink,true),18,0,99,31,tl);
+            interval=Place(new SecondsBox(),119,0,78,28,tl);
+            meanValue=Place(Ui.Label(Lang.T("сек","sec"),9.5f,Style.Muted),205,0,45,31,tl);
+            temperature=Place(new ThermalButton(),350,0,234,27,tl);
+            temperature.Visible=meanTitle.Visible=interval.Visible=meanValue.Visible=false;
+            interval.ValueChanged+=(s,e)=>{
+                int seconds=(int)interval.Value;
+                map.SetPeriod(seconds);WindowChanged(seconds);
+            };
+            list=Place(new ProcessGrid{ReadOnly=true,VirtualMode=true,MultiSelect=false,BackgroundColor=Style.Panel,RowHeadersVisible=false,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,AllowUserToResizeColumns=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,BorderStyle=BorderStyle.None,EnableHeadersVisualStyles=false,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,GridColor=Style.Line},17,83,596,266,tl);
+            list.ColumnHeadersHeight=S(31);list.RowTemplate.Height=S(26);
+            list.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{ForeColor=Style.Ink,BackColor=Style.Line,SelectionForeColor=Style.Ink,SelectionBackColor=Style.Line,Font=new Font("Segoe UI",9)};
+            list.DefaultCellStyle=new DataGridViewCellStyle{BackColor=Style.Panel,ForeColor=Style.Ink,SelectionBackColor=Color.FromArgb(40,64,85),SelectionForeColor=Style.Ink,Font=new Font("Consolas",9.5f),Padding=new Padding(3,0,3,0)};
+            list.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(25,37,56);
+            string[] headings={Lang.T("Процесс","Process"),"PID","CPU","GPU",Lang.T("Ядер","Cores"),Lang.T("≥ 0,85","≥ 0.85")};
+            int[] widths={115,65,82,82,66,74};
+            for(int i=0;i<headings.Length;i++){
+                var col=new DataGridViewTextBoxColumn{CellTemplate=new ProcessGrid.ProcessCell(),HeaderText=headings[i],MinimumWidth=S(widths[i]),FillWeight=i==0?210:widths[i],AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill,SortMode=DataGridViewColumnSortMode.Programmatic};
+                if(i>0)col.DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleRight;
+                if(i==2||i==3)LoadColors.Column(col,i-2);
+                list.Columns.Add(col);
+            }
+            list.Columns[5].ToolTipText=Lang.T("Время непрерывной нагрузки от 0,85 ядра","Time continuously using at least 0.85 cores");
+            list.CellValueNeeded+=(s,e)=>{
+                if(e.RowIndex<0||e.RowIndex>=rows.Count)return;
+                var p=rows[e.RowIndex];Load l;history.TryGetValue(p.Key,out l);
+                switch(e.ColumnIndex){
+                    case 0:e.Value=p.Name;break;case 1:e.Value=p.Pid;break;
+                    case 2:case 3:e.Value=Style.Format(p.V[e.ColumnIndex-2],e.ColumnIndex-2);break;
+                    case 4:e.Value=l==null?"—":l.Cores.ToString("N2");break;
+                    case 5:e.Value=l==null||l.Seconds<=0?"—":((int)l.Seconds/60).ToString("00")+":"+((int)l.Seconds%60).ToString("00");break;
+                }
+            };
+            list.CellPainting+=(s,e)=>{
+                if(e.RowIndex>=0&&e.RowIndex<rows.Count&&(e.ColumnIndex==2||e.ColumnIndex==3))
+                    LoadColors.Paint(e,rows[e.RowIndex].V[e.ColumnIndex-2],e.ColumnIndex-2);
+            };
+            list.CellFormatting+=(s,e)=>{
+                Load l;if(e.RowIndex>=0&&e.RowIndex<rows.Count&&(e.ColumnIndex==0||e.ColumnIndex==5)&&history.TryGetValue(rows[e.RowIndex].Key,out l)&&l.Seconds>0)e.CellStyle.ForeColor=l.Alerted?Style.Warn:Style.Mint;
+            };
+            list.ColumnHeaderMouseClick+=(s,e)=>{
+                if(e.ColumnIndex==sort&&!descending){sort=-1;descending=true;}
+                else{descending=e.ColumnIndex!=sort;sort=e.ColumnIndex;}
+                Order();
+            };
+            list.CellDoubleClick+=(s,e)=>Open(e.RowIndex);
+            list.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&list.CurrentCell!=null){e.Handled=true;Open(list.CurrentCell.RowIndex);}};
+            stamp=Place(Ui.Label(Lang.T("Обновление каждые 10 секунд","Refresh every 10 seconds"),9,Style.Muted),17,354,596,31,bl|br);
+            Place(Ui.Button(Lang.T("Журнал","Log"),log),17,393,94,36,bl);
+            Place(Ui.Button(Lang.T("Диспетчер задач","Task Manager"),task),120,393,159,36,bl);
+            Place(Ui.Button(Lang.T("В трей","To tray"),hide),362,393,91,36,br);
+            Place(Ui.Button(Lang.T("Подробнее  →","Details  →"),()=>Expand(null),true),462,393,151,36,br);
+        }
+        void Open(int i){if(i>=0&&i<rows.Count)Expand(rows[i]);}
+        double Value(Entry p){
+            Load l;history.TryGetValue(p.Key,out l);
+            switch(sort){case 1:return p.Pid;case 2:case 3:return p.V[sort-2];case 4:return l==null?-1:l.Cores;case 5:return l==null?-1:l.Seconds;default:return LoadColors.Peak(p);}
+        }
+        void Order(){
+            if(sort==0)rows=(descending?rows.OrderByDescending(x=>x.Name):rows.OrderBy(x=>x.Name)).ToList();
+            else rows=(descending?rows.OrderByDescending(Value):rows.OrderBy(Value)).ThenBy(x=>x.Name).ToList();
+            if(list.RowCount!=rows.Count)list.RowCount=rows.Count;
+            foreach(DataGridViewColumn c in list.Columns)c.HeaderCell.SortGlyphDirection=c.Index!=sort?SortOrder.None:descending?SortOrder.Descending:SortOrder.Ascending;
+            list.ClearSelection();list.Invalidate();
+        }
+        public void Failed(string text){status.Text=text;status.ForeColor=Style.Warn;}
+        public void UpdateFrame(Frame frame,Snapshot snap,string message){
+            cpu.Set(frame.T,frame.V[0]);gpu.Set(frame.T,frame.V[1]);
+            int active=snap.Rows.Count(x=>x.Alerted);
+            status.Text=message!=""?message:active>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+active:frame.V[0]<0?Lang.T("Собираю первый интервал · 10 секунд","Collecting first sample · 10 seconds"):Lang.T("Двойной щелчок открывает график","Double-click a process for its graph");
+            status.ForeColor=message!=""||active>0?Style.Warn:Style.Muted;
+            stamp.Text=Frame.Local(frame.T).ToString("HH:mm:ss")+"   ·   "+frame.Rows.Count+Lang.T(" процессов   ·   ОЗУ "," processes   ·   RAM ")+Style.Format(frame.V[2],2)+"   ·   VRAM "+Style.Format(frame.V[3],3);
+            rows=frame.Rows;history=snap.Rows.ToDictionary(x=>x.Process.Key);Order();
+        }
+    }
+    static class Flex {
+        // Layout is always derived from the original rectangles so DPI rounding never accumulates.
+        public static void History(Dashboard d,float scale,Control chart,DataGridView grid,Control title){
+            var initial=d.Size;
+            var rects=d.Controls.Cast<Control>().ToDictionary(c=>c,c=>c.Bounds);
+            d.MinimumSize=new Size((int)(1000*scale),(int)(580*scale));
+            d.SizeChanged+=(s,e)=>{
+                if(d.IsDisposed||d.Width<=0||d.Height<=0)return;
+                d.SuspendLayout();
+                int dw=d.ClientSize.Width-initial.Width,dh=d.ClientSize.Height-initial.Height,dy=(int)(dh*.39);
+                try{
+                    foreach(var pair in rects){
+                        var c=pair.Key;var r=pair.Value;int y=(int)Math.Round(r.Y/scale),x=(int)Math.Round(r.X/scale);
+                        if(c==chart){r.Width+=dw;r.Height+=dy;}
+                        else if(c==grid){r.Y+=dy;r.Width+=dw;r.Height+=dh-dy;}
+                        else if(y<45){
+                            if(c==title)r.Width+=dw;else if(x>400)r.X+=dw;
+                        }else if(y<156){
+                            int start=(int)(dw*(x-18)/1186.0);
+                            int end=(int)(dw*(x+r.Width/scale-18)/1186.0);
+                            r.X+=start;r.Width+=end-start;
+                        }else if(y<400){
+                            r.Y+=dy;
+                            if(y<360||x==448)r.Width+=dw;
+                            else if(x>700)r.X+=dw;
+                        }else{
+                            r.Y+=dh;if(x<50)r.Width+=dw;else r.X+=dw;
+                        }
+                        c.Bounds=r;
+                    }
+                }finally{d.ResumeLayout(true);}
+            };
+        }
+        public static void Attach(Form f,Control child,float scale,int w,int h){
+            var bounds=Screen.FromControl(f).WorkingArea;
+            f.MinimumSize=new Size(Math.Min((int)(w*scale),bounds.Width-12),Math.Min((int)(h*scale),bounds.Height-12));
+            child.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Bottom|AnchorStyles.Right;
+        }
+        public static void Window(Form form,int designWidth,int designHeight,bool center){
+            form.FormBorderStyle=FormBorderStyle.Sizable;form.MaximizeBox=true;
+            var original=form.ClientSize;
+            var limits=Screen.FromControl(form).WorkingArea;
+            double scale=(double)original.Width/designWidth;
+            var initial=form.Controls.Cast<Control>().ToDictionary(c=>c,c=>c.Bounds);
+            form.MinimumSize=new Size(Math.Min(limits.Width-16,original.Width+16),Math.Min(limits.Height-16,original.Height+38));
+            form.ClientSizeChanged+=(s,e)=>{
+                if(form.WindowState==FormWindowState.Minimized||form.IsDisposed)return;
+                int dw=Math.Max(0,form.ClientSize.Width-original.Width),dh=Math.Max(0,form.ClientSize.Height-original.Height);
+                int left=(int)(dw*.31),chart=(int)(dh*.42);
+                form.SuspendLayout();
+                try{
+                    foreach(var pair in initial){
+                        var c=pair.Key;var r=pair.Value;
+                        int x=(int)Math.Round(r.X/scale),y=(int)Math.Round(r.Y/scale);
+                        if(center){
+                            if(y<55){if(x>=480)r.X+=dw;}
+                            else if(y<132){
+                                int idx=(int)Math.Round((x-18)/292.0);
+                                r.X+=idx*dw/4;r.Width+=(idx+1)*dw/4-idx*dw/4;
+                                foreach(Control card in c.Controls)card.Width=r.Width-(int)(20*scale);
+                            }else if(y>670){r.Y+=dh;if(x>720)r.X+=dw;else r.Width+=dw;}
+                            else if(x<462){
+                                if(c is ListBox){r.Width+=left;r.Height+=dh;}
+                                else if(c is TextBox)r.Width+=left;
+                                else if(x>400)r.X+=left;
+                            }else{
+                                r.X+=left;
+                                if(!(c is Button))r.Width+=dw-left;
+                                if(c is Bars||c is Timeline)r.Height+=chart;
+                                else if(c is ListBox){r.Y+=chart;r.Height+=dh-chart;}
+                                else if(y>520)r.Y+=dh;
+                                else if(y>365)r.Y+=chart;
+                            }
+                        }else{
+                            if(c is TextBox){r.Width+=dw;r.Height+=dh;}
+                            else{
+                                if(y>=420)r.Y+=dh;
+                                if(x>450)r.X+=dw;
+                                if(c is Label&&x<40&&y>=420)r.Width+=dw;
+                                if(c is ComboBox)r.Width+=dw;
+                            }
+                        }
+                        c.Bounds=r;
+                    }
+                }finally{form.ResumeLayout(true);}
+            };
+        }
+    }
+}

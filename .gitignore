@@ -1,0 +1,14 @@
+*.exe
+*.bak
+*.db*
+*.sqlite*
+*.log*
+*.zip
+*.msix*
+*.pfx
+*.cer
+*.pdb
+*.user
+.vs/
+release/
+Reports/
