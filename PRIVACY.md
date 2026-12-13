@@ -1,6 +1,6 @@
 # CPU Watch · Privacy / Конфиденциальность
 
-Loginov LLC · CPU Watch 2.2.2 · 2026-12-13
+Loginov LLC · CPU Watch 2.2.3 · 2026-12-13
 
 ## English
 

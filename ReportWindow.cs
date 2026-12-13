@@ -11,10 +11,23 @@ using System.Web.Script.Serialization;
 
 namespace CpuWatch {
     class Ui {
+        public static Label Brand(){
+            var label=Label("CPU WATCH",16,Style.Mint,true);
+            label.SizeChanged+=(s,e)=>label.Padding=new Padding(label.Height*4/5,0,0,0);
+            label.Paint+=(s,e)=>{
+                int u=Math.Max(1,label.Height/16),bottom=(label.Height+9*u)/2;
+                int[] bars={3,7,5,9,6};
+                for(int i=0;i<bars.Length;i++)
+                    using(var ink=new SolidBrush(i<3?Style.Mint:Style.Tones[1]))
+                        e.Graphics.FillRectangle(ink,2+i*u*5/2,bottom-bars[i]*u,2*u-1,bars[i]*u);
+            };
+            return label;
+        }
+        public static readonly Color ButtonEdge=Color.FromArgb(66,94,116);
         public static Button Button(string text,Action click,bool focus=false){
             var b=new Button{Text=text,FlatStyle=FlatStyle.Flat,BackColor=focus?Style.Mint:Style.Line,ForeColor=focus?Style.Bg:Style.Ink,Cursor=Cursors.Hand,UseMnemonic=false};
             b.Font=new Font("Consolas",9.5f,FontStyle.Bold);
-            b.FlatAppearance.BorderSize=1;b.FlatAppearance.BorderColor=focus?Style.Mint:Color.FromArgb(66,94,116);b.FlatAppearance.MouseOverBackColor=focus?Color.FromArgb(129,249,221):Color.FromArgb(58,88,112);
+            b.FlatAppearance.BorderSize=1;b.FlatAppearance.BorderColor=focus?Style.Mint:ButtonEdge;b.FlatAppearance.MouseOverBackColor=focus?Color.FromArgb(129,249,221):Color.FromArgb(58,88,112);
             b.Click+=(s,e)=>click();return b;
         }
         public static Label Label(string text,float size,Color color,bool strong=false){

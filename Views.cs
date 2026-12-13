@@ -76,14 +76,47 @@ namespace CpuWatch {
             }
             e.PaintContent(e.ClipBounds);e.Handled=true;
         }
-        public static void Brand(Control label){
-            label.Padding=new Padding(label.Height*4/5,0,0,0);
-            label.Paint+=(s,e)=>{
-                int u=Math.Max(1,label.Height/15),x=u,y=label.Height/2+4*u;
-                int[] bars={3,7,5,9,4};
-                for(int i=0;i<bars.Length;i++)using(var b=new SolidBrush(Style.Tones[i<3?0:1]))
-                    e.Graphics.FillRectangle(b,x+i*u*2,y-bars[i]*u,u+1,bars[i]*u);
-            };
+    }
+    // A 5 x 7 LED readout. Keep the actual text available to accessibility clients.
+    sealed class MatrixNumber:Label {
+        static readonly byte[][] digits={
+            new byte[]{14,17,19,21,25,17,14},new byte[]{4,12,4,4,4,4,14},
+            new byte[]{14,17,1,2,4,8,31},new byte[]{30,1,1,14,1,1,30},
+            new byte[]{2,6,10,18,31,2,2},new byte[]{31,16,16,30,1,1,30},
+            new byte[]{14,16,16,30,17,17,14},new byte[]{31,1,2,4,8,8,8},
+            new byte[]{14,17,17,14,17,17,14},new byte[]{14,17,17,15,1,1,14}
+        };
+        public MatrixNumber(){AutoSize=false;DoubleBuffered=true;ResizeRedraw=true;}
+        protected override void OnPaint(PaintEventArgs e){
+            Draw(e.Graphics,ClientRectangle,Text,ForeColor);
+        }
+        public static int Columns(string value){
+            int n=0;
+            foreach(char d in value)n+=d>='0'&&d<='9'?6:3;
+            return Math.Max(1,n-1);
+        }
+        public static void Draw(Graphics g,Rectangle area,string value,Color color){
+            int row=Math.Max(1,area.Height/8),unit=Math.Max(1,Math.Min(row,area.Width/Columns(value)));
+            int left=area.Left+1,top=area.Top+(area.Height-7*row)/2,dot=Math.Max(1,row-1),inkWidth=Math.Min(unit,dot);
+            using(var lit=new SolidBrush(color))
+            using(var unlit=new SolidBrush(Color.FromArgb(34,51,70))){
+                for(int y=0;y<7;y++)
+                    for(int x=0;x<area.Width/unit;x++)
+                        g.FillRectangle(unlit,left+x*unit,top+y*row,Math.Max(1,unit-1),dot);
+                foreach(char d in value){
+                    if(d<'0'||d>'9'){
+                        if(d=='.'||d==','){
+                            g.FillRectangle(lit,left,top+6*row,inkWidth,dot);
+                            if(d==',')g.FillRectangle(lit,left-unit,top+7*row,inkWidth,dot);
+                        }
+                        left+=3*unit;continue;
+                    }
+                    for(int y=0;y<7;y++)for(int x=0;x<5;x++)
+                        if((digits[d-'0'][y]&(16>>x))!=0)
+                            g.FillRectangle(lit,left+x*unit,top+y*row,inkWidth,dot);
+                    left+=6*unit;
+                }
+            }
         }
     }
     sealed class Pulse:Control{
@@ -218,8 +251,7 @@ namespace CpuWatch {
             var tr=AnchorStyles.Top|AnchorStyles.Right;
             var bl=AnchorStyles.Bottom|AnchorStyles.Left;
             var br=AnchorStyles.Bottom|AnchorStyles.Right;
-            var brand=Place(Ui.Label("CPU WATCH",14,Style.Ink,true),16,8,185,39,tl);
-            LoadColors.Brand(brand);
+            Place(Ui.Brand(),18,8,175,40,tl);
             cpu=Place(new Pulse(0),287,9,153,38,tr);
             gpu=Place(new Pulse(1),447,9,166,38,tr);
             status=Place(Ui.Label(Lang.T("Первый замер через 10 секунд","First sample in 10 seconds"),9,Style.Muted),17,49,306,28,tl|tr);

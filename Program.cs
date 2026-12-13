@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.2.2.0")]
+[assembly:System.Reflection.AssemblyVersion("2.2.3.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -103,7 +103,7 @@ namespace CpuWatch {
                 var bounds=Screen.PrimaryScreen.WorkingArea;
                 dialog.AutoScroll=bounds.Width<1030*dpi+24||bounds.Height<640*dpi+60;
                 dialog.ClientSize=new Size(Math.Min(board.Width,bounds.Width-24),Math.Min(board.Height,bounds.Height-60));
-                Flex.Attach(dialog,board,dpi,1030,640);
+                Flex.Attach(dialog,board,dpi,Dashboard.PreferredWidth,640);
                 WindowMemory.Remember(dialog,"snapshot");
                 dialog.Shown+=(s,e)=>board.Navigate(signal);
                 dialog.ShowDialog();
@@ -220,18 +220,20 @@ namespace CpuWatch {
                 detailed=full;
                 var work=Screen.FromControl(form).WorkingArea;
                 // Match the 804 px window at 106 DPI, including its resize frame.
-                int width=Math.Min(work.Width-12,(int)Math.Round((full?1030:728)*dpi));
+                int frameWidth=form.Width-form.ClientSize.Width;
+                int width=Math.Min(work.Width-12,full?(int)Math.Ceiling(Dashboard.PreferredWidth*dpi)+frameWidth:(int)Math.Round(728*dpi));
                 form.MinimumSize=new Size(width,Math.Min(work.Height-12,(int)((full?642:map?546:362)*dpi)));
                 if(!full)form.MaximumSize=new Size(width,work.Height);
                 compact.MinimumSize=new Size((int)(538*dpi),(int)((map?492:300)*dpi));
                 host.Controls.Clear();dashboard.Visible=full;compact.Visible=!full;
                 host.AutoScrollPosition=Point.Empty;
-                // Never retain the previous view's virtual extent when the hardware map folds.
-                host.AutoScroll=full||work.Width<565*dpi||work.Height<(map?546:362)*dpi;
                 Control active=full?(Control)dashboard:compact;
+                // Never retain the previous view's virtual extent when the hardware map folds.
+                host.AutoScroll=width-frameWidth<active.MinimumSize.Width||
+                    form.MinimumSize.Height-(form.Height-form.ClientSize.Height)<active.MinimumSize.Height;
                 active.Location=Point.Empty;host.Controls.Add(active);
                 form.Text=full?Lang.T("CPU Watch · Подробно","CPU Watch · Details"):Lang.T("CPU Watch · Кратко","CPU Watch · Compact");
-                var size=new Size((int)((full?1222:712)*dpi)+form.Width-form.ClientSize.Width,(int)((full?722:map?705:446)*dpi)+form.Height-form.ClientSize.Height);
+                var size=new Size((int)((full?Dashboard.PreferredWidth:712)*dpi)+form.Width-form.ClientSize.Width,(int)((full?722:map?705:446)*dpi)+form.Height-form.ClientSize.Height);
                 if(toggleCores)size=new Size(width,previous.Height+(int)((map?259:-259)*dpi));
                 memory.Restore(form,ViewKey,size,dpi,!initial);
                 lastState=form.WindowState;Fit();

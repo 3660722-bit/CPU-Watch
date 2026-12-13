@@ -1,10 +1,10 @@
 # CPU Watch
 
-**Find out what slowed Windows down, even after the spike is gone.**
+**Windows froze yesterday. Which process was busy?** Click a spike to see CPU, GPU and memory use for each process at that moment. CPU Watch keeps up to 30 days of recorded history on your PC.
 
-[Download for Windows x64](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.2.2/CPU-Watch-2.2.2-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.2.3/CPU-Watch-2.2.3-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
-CPU Watch runs in the tray and flags unusual process activity. Open **Anomalies** to see repeating crashes, service failures, hangs and resource growth. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
+CPU Watch runs in the system tray. Open **Anomalies** to see repeating crashes, service failures, hangs and resource growth. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
 

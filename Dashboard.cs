@@ -8,11 +8,63 @@ using System.Threading.Tasks;
 using System.Reflection;
 
 namespace CpuWatch {
+    // Keep native button focus, keyboard access and the full metric in the accessible name.
+    sealed class MeterButton:Button {
+        readonly int metric;
+        string value="—",number="",suffix="";
+        bool hot;
+        const TextFormatFlags Line=TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix;
+        public MeterButton(int index,Action choose){
+            metric=index;DoubleBuffered=true;ResizeRedraw=true;Cursor=Cursors.Hand;
+            FlatStyle=FlatStyle.Flat;Font=new Font("Consolas",9.5f,FontStyle.Bold);
+            Click+=(s,e)=>choose();
+            SetValue("—");
+        }
+        public void SetValue(string reading){
+            if(reading==value&&Text.Length!=0)return;
+            value=reading;
+            int split=value.IndexOfAny(new[]{' ','%'});
+            number=split<0?value:value.Substring(0,split);
+            suffix=split<0?"":value.Substring(split).Trim();
+            Text=Style.Titles[metric]+Environment.NewLine+value;
+            Invalidate();
+        }
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hot=true;Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hot=false;Invalidate();}
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;g.Clear(hot?Color.FromArgb(33,52,72):BackColor);
+            int pad=Math.Max(4,Height/11);
+            var header=new Rectangle(pad,2,Width-2*pad,Height*2/5);
+            string name=Style.Titles[metric];
+            if(TextRenderer.MeasureText(g,name,Font,Size.Empty,Line).Width>header.Width){
+                if(metric==9)name=Lang.T("Дескр.","Handles");
+                if(metric==8)name=Lang.T("Своя ОЗУ","Private");
+                if(metric==4)name=Lang.T("Общ. GPU","Shared");
+            }
+            TextRenderer.DrawText(g,name,Font,header,Style.Ink,Line|TextFormatFlags.EndEllipsis);
+            var area=new Rectangle(pad,header.Bottom,header.Width,Height-header.Bottom-pad);
+            int units=suffix.Length==0?0:TextRenderer.MeasureText(g,suffix,Font,Size.Empty,Line).Width+pad;
+            int available=area.Width-units;
+            if(value=="—"||available<MatrixNumber.Columns(number)*2){
+                TextRenderer.DrawText(g,value,Font,area,ForeColor,Line|TextFormatFlags.EndEllipsis);
+            }else{
+                MatrixNumber.Draw(g,new Rectangle(area.X,area.Y,available,area.Height),number,ForeColor);
+                if(units!=0)TextRenderer.DrawText(g,suffix,Font,area,Style.Muted,Line|TextFormatFlags.Right);
+            }
+            if(metric<2&&Tag is double)
+                using(var brush=new SolidBrush(ForeColor))
+                    g.FillRectangle(brush,1,Height-3,(int)((Width-2)*Math.Max(0,(double)Tag)),2);
+            using(var pen=new Pen(hot||Focused?ForeColor:FlatAppearance.BorderColor))g.DrawRectangle(pen,0,0,Width-1,Height-1);
+            if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-3,-3),ForeColor,BackColor);
+        }
+    }
     sealed class Dashboard:Panel {
+        internal const int PreferredWidth=1260;
         readonly Archive store;
         readonly float scale;
         readonly Timeline chart;
-        readonly Button[] meters=new Button[10],ranges=new Button[6],modes=new Button[3];
+        readonly MeterButton[] meters=new MeterButton[10];
+        readonly Button[] ranges=new Button[6],modes=new Button[3];
         readonly Label title,detail,footer,count;
         readonly Button events,back;
         readonly TextBox find;
@@ -64,49 +116,41 @@ namespace CpuWatch {
             return Add(new Label{Text=text,Font=new Font("Consolas",size,strong?FontStyle.Bold:FontStyle.Regular),ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true},x,y,w,h);
         }
         Button Btn(int x,int y,int w,int h,string text,Action act){
-            var b=Add(new Button{Text=text,TextAlign=ContentAlignment.MiddleCenter,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,BackColor=Style.Panel,ForeColor=Style.Ink,UseMnemonic=false,TabStop=true},x,y,w,h);
-            b.Font=new Font("Consolas",9,FontStyle.Bold);
-            b.FlatAppearance.BorderColor=Style.Line;b.FlatAppearance.MouseOverBackColor=Color.FromArgb(43,67,86);
-            b.Click+=(s,e)=>act();return b;
+            return Add(Ui.Button(text,act),x,y,w,h);
         }
         static void Active(Button b,bool on,Color c){
-            b.BackColor=on?Color.FromArgb(35,59,75):Style.Panel;
-            b.ForeColor=on?c:Style.Ink;b.FlatAppearance.BorderColor=on?c:Style.Line;
+            bool meter=b is MeterButton;
+            b.BackColor=on?Color.FromArgb(35,59,75):meter?Style.Panel:Style.Line;
+            b.ForeColor=on?c:Style.Ink;b.FlatAppearance.BorderColor=on?c:meter?Style.Line:Ui.ButtonEdge;
         }
         public Dashboard(Archive db,float dpi,Action log,Action task,Action hide){
             store=db;scale=dpi;BackColor=Style.Bg;ForeColor=Style.Ink;Font=new Font("Consolas",9);
             Size=new Size(S(1222),S(722));
-            LoadColors.Brand(LabelAt(18,6,169,37,"CPU WATCH",13,Style.Ink,true));
-            title=LabelAt(191,8,468,34,Lang.T("Весь компьютер","Whole PC"),12,Style.Ink,true);
-            var diagnostics=Btn(675,10,172,31,Lang.T("Диагностика","Diagnostics"),()=>Diagnose());
-            Active(diagnostics,true,Style.Mint);
-            back=Btn(860,10,155,31,Lang.T("← Весь компьютер","← Whole PC"),()=>FocusOn(null));
+            Add(Ui.Brand(),18,10,175,40);
+            title=LabelAt(201,10,458,40,Lang.T("Весь компьютер","Whole PC"),15,Style.Ink,true);
+            Btn(675,13,172,36,Lang.T("Диагностика","Diagnostics"),()=>Diagnose());
+            back=Btn(860,13,155,36,Lang.T("← Весь компьютер","← Whole PC"),()=>FocusOn(null));
             back.Visible=false;
-            events=Btn(1023,10,181,31,Lang.T("+ Короткие запуски","+ Track short runs"),()=>EventToggle());
+            events=Btn(1023,13,181,36,Lang.T("+ Короткие запуски","+ Track short runs"),()=>EventToggle());
 #if STORE
             events.Visible=false;
 #endif
             tip.SetToolTip(events,Lang.T("Запросить у Windows права для записи запусков и завершений. Действует до выхода из CPU Watch.","Ask Windows for permission to record starts and exits until CPU Watch closes."));
             for(int i=0;i<10;i++){
                 int j=i;
-                meters[i]=Btn(18+i*119,52,115,54,Style.Titles[i]+"\n—",()=>{metric=j;if(mode==0)sort=j;else if(mode==1)sort=new[]{0,2,4,5,0,0,0,0,4,0}[j];descending=true;RefreshPlot();Populate();});
-                tip.SetToolTip(meters[i],Style.Help[i]);
-                meters[i].Paint+=(s,e)=>{
-                    var b=(Button)s;
-                    using(var brush=new SolidBrush(Style.Tones[j]))
-                        e.Graphics.FillRectangle(brush,1,b.Height-S(3)-1,(int)Math.Round((b.Width-2)*Math.Max(0,b.Tag is double?(double)b.Tag:0)),S(3));
-                };
+                meters[i]=Add(new MeterButton(i,()=>{metric=j;if(mode==0)sort=j;else if(mode==1)sort=new[]{0,2,4,5,0,0,0,0,4,0}[j];descending=true;RefreshPlot();Populate();}),18+i*119,62,115,62);
+                tip.SetToolTip(meters[i],Style.Titles[i]+" · "+Style.Help[i]);
             }
-            string[] captions={Lang.T("15 мин","15 min"),Lang.T("1 час","1 hour"),Lang.T("6 часов","6 hours"),Lang.T("24 часа","24 hours"),Lang.T("7 дней","7 days"),Lang.T("30 дней","30 days")};
+            string[] captions={Lang.T("15 мин","15 min"),Lang.T("1 час","1 hour"),Lang.T("6 часов","6 hours"),Lang.T("24 часа","24 hr"),Lang.T("7 дней","7 days"),Lang.T("30 дней","30 days")};
             for(int i=0;i<6;i++){
-                int j=i;ranges[i]=Btn(18+i*96,117,92,31,captions[i],()=>ChangeRange(j,0));
+                int j=i;ranges[i]=Btn(18+i*96,134,92,31,captions[i],()=>ChangeRange(j,0));
             }
-            Btn(608,117,97,31,Lang.T("Вчера","Yesterday"),()=>ChangeRange(3,Frame.Unix(DateTime.Today)-1));
-            Btn(714,117,48,31,"◀",()=>ChangeRange(span,Math.Max(Now-Archive.Life+widths[span],Until-widths[span])));
-            Btn(766,117,48,31,"▶",()=>ChangeRange(span,Until+widths[span]));
-            Btn(826,117,175,31,Lang.T("Показать пик","Show peak"),()=>chart.Peak());
-            Btn(1010,117,194,31,Lang.T("К текущему времени","Back to live"),()=>{ChangeRange(0,0);SetMode(0);});
-            chart=Add(new Timeline(scale),18,157,1186,173);
+            Btn(608,134,97,31,Lang.T("Вчера","Yesterday"),()=>ChangeRange(3,Frame.Unix(DateTime.Today)-1));
+            Btn(714,134,48,31,"◀",()=>ChangeRange(span,Math.Max(Now-Archive.Life+widths[span],Until-widths[span])));
+            Btn(766,134,48,31,"▶",()=>ChangeRange(span,Until+widths[span]));
+            Btn(826,134,175,31,Lang.T("Показать пик","Show peak"),()=>chart.Peak());
+            Btn(1010,134,194,31,Lang.T("К текущему времени","Back to live"),()=>{ChangeRange(0,0);SetMode(0);});
+            chart=Add(new Timeline(scale),18,174,1186,156);
             chart.Pick=Pick;
             chart.WheelZoom=(t,delta)=>{
                 int next=Math.Max(0,Math.Min(5,span+(delta>0?-1:1)));
@@ -124,7 +168,7 @@ namespace CpuWatch {
             LabelAt(809,367,153,32,Lang.T("Имя или PID","Name or PID"),9,Style.Muted);
             find=Add(new TextBox{BackColor=Style.Panel,ForeColor=Style.Ink,Font=new Font("Consolas",11),BorderStyle=BorderStyle.FixedSingle},968,370,236,28);
             find.TextChanged+=(s,e)=>Populate();
-            grid=Add(new ProcessGrid{ReadOnly=true,VirtualMode=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,BackgroundColor=Style.Panel,BorderStyle=BorderStyle.None,EnableHeadersVisualStyles=false,MultiSelect=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,GridColor=Style.Line,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None,ScrollBars=ScrollBars.Both},18,409,1186,251);
+            grid=Add(new ProcessGrid{ReadOnly=true,VirtualMode=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,BackgroundColor=Style.Panel,BorderStyle=BorderStyle.None,EnableHeadersVisualStyles=false,MultiSelect=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,GridColor=Style.Line,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None,ScrollBars=ScrollBars.Vertical},18,409,1186,251);
             grid.DefaultCellStyle=new DataGridViewCellStyle{BackColor=Style.Panel,ForeColor=Style.Ink,SelectionBackColor=Color.FromArgb(39,80,92),SelectionForeColor=Style.Mint,Font=new Font("Consolas",9.5f),Padding=new Padding(4,0,4,0)};
             grid.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{BackColor=Style.Line,ForeColor=Style.Ink,SelectionBackColor=Style.Line,SelectionForeColor=Style.Ink,Font=new Font("Consolas",9)};
             grid.ColumnHeadersHeight=S(30);grid.RowTemplate.Height=S(26);
@@ -172,21 +216,22 @@ namespace CpuWatch {
         void SetMode(int next){
             mode=next;listJob++;registry.Clear();shown.Clear();grid.RowCount=0;grid.Columns.Clear();
             string[] labels=mode==0?new[]{Lang.T("Процесс  ›","Process  ›"),"PID"}.Concat(Style.Titles).Concat(new[]{Lang.T("Ядер","Cores"),Lang.T("≥0,85","≥0.85")}).ToArray():new[]{Lang.T("Процесс  ›","Process  ›"),"PID",mode==1?Lang.T("Первый замер","First seen"):Lang.T("Запуск","Start"),mode==1?Lang.T("Последний замер","Last seen"):Lang.T("Завершение","Exit"),mode==1?Lang.T("Охват","Coverage"):Lang.T("Длительность","Duration")};
-            int[] sizes=mode==0?new[]{146,58,67,67,86,86,93,89,89,70,83,87,59,80}:new[]{285,95,218,218,172};
+            int[] sizes=mode==0?new[]{140,59,67,67,84,84,93,91,91,79,95,83,68,77}:new[]{285,95,218,218,172};
             if(mode==1){
                 labels=new[]{Lang.T("Процесс  ›","Process  ›"),"PID",Lang.T("CPU ср.","Avg CPU"),Lang.T("CPU пик","Peak CPU"),Lang.T("GPU ср.","Avg GPU"),Lang.T("GPU пик","Peak GPU"),Lang.T("ОЗУ пик","Peak RAM"),Lang.T("VRAM пик","Peak VRAM"),Lang.T("Первый замер","First seen"),Lang.T("Последний замер","Last seen")};
                 sizes=new[]{193,65,87,94,87,94,96,101,162,174};
             }else if(mode==2)sizes=new[]{310,95,247,247,211};
             for(int i=0;i<labels.Length;i++){
+                if(mode==0&&i==10)labels[i]=Lang.T("Своя ОЗУ","Private");
                 if(mode==0&&i==11)labels[i]=Lang.T("Дескр.","Handles");
-                if(mode==0&&i==6)labels[i]=Lang.T("Общ. GPU","Shared GPU");
+                if(mode==0&&i==6)labels[i]=Lang.T("Общ. GPU","Shared");
                 var col=new DataGridViewTextBoxColumn{CellTemplate=new ProcessGrid.ProcessCell(),HeaderText=labels[i],Width=S(sizes[i]),SortMode=DataGridViewColumnSortMode.Programmatic};
                 if(i>0)col.DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleRight;
                 if(mode==0&&i>=2&&i<12)col.ToolTipText=Style.Help[i-2];
                 if(mode!=2&&i>=2&&i<(mode==1?6:4))LoadColors.Column(col,mode==0?i-2:(i-2)/2);
                 grid.Columns.Add(col);
             }
-            foreach(DataGridViewColumn col in grid.Columns){col.MinimumWidth=col.Width;col.FillWeight=col.Width;col.AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill;}
+            foreach(DataGridViewColumn col in grid.Columns){col.MinimumWidth=col.Width*3/4;col.FillWeight=col.Width;col.AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill;}
             sort=mode==0?-3:mode==1?new[]{0,2,4,5,0,0,0,0,4,0}[metric]:0;descending=true;
             for(int i=0;i<3;i++)Active(modes[i],mode==i,Style.Mint);
             if(mode==0){Populate();if(end!=0&&selected==0)RefreshPlot();}else LoadList();
@@ -216,16 +261,16 @@ namespace CpuWatch {
             var values=process==null&&f!=null?f.V:row!=null?row.V:null;
             for(int i=0;i<10;i++){
                 meters[i].Tag=i<2&&values!=null?Math.Min(1,values[i]/10000.0):0;
-                meters[i].Text=Style.Titles[i]+Environment.NewLine+(values==null?"—":Style.Format(values[i],i));
+                meters[i].SetValue(values==null?"—":Style.Format(values[i],i));
                 Active(meters[i],i==metric,Style.Tones[i]);
-                meters[i].ForeColor=i<2||metric==i?Style.Tones[i]:Style.Ink;
+                meters[i].ForeColor=Style.Tones[i];
                 if(i==metric)meters[i].BackColor=Color.FromArgb(Style.Tones[i].R/6+14,Style.Tones[i].G/6+22,Style.Tones[i].B/6+30);
             }
             for(int i=0;i<6;i++)Active(ranges[i],i==span,Style.Mint);
             long until=Until;
             string period=Frame.Local(until-widths[span]+1).ToString("dd MMM HH:mm")+" – "+Frame.Local(until).ToString("dd MMM HH:mm");
             string when=f==null?Lang.T("Выбери точку на графике","Select a point on the graph"):(selected!=0?Lang.T("Выбрано  ","Selected  "):Lang.T("Сейчас  ","Live  "))+Frame.Local(f.T).ToString("dd MMM HH:mm:ss");
-            detail.Text=period+"    /    "+when+"    /    "+(values==null&&process!=null?Lang.T("Нет замера процесса в этой точке","No process sample at this point"):Lang.T("Щелчок — процессы в этот момент, двойной — приблизить","Click for processes at this time, double-click to zoom"));
+            detail.Text=period+"    /    "+when+"    /    "+(values==null&&process!=null?Lang.T("Нет замера процесса в этой точке","No process sample at this point"):Lang.T("Щелчок — процессы в этот момент, двойной — приблизить","Click for processes, double-click to zoom"));
             footer.Text=warning!=""?warning:changeText!=""?changeText:notice;
             footer.ForeColor=warning!=""?Style.Warn:Style.Muted;
         }

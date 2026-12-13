@@ -176,6 +176,16 @@ namespace CpuWatch{
                         Check((int)grid[1,0].Value==32,"combined sorting in history");
                         Check(grid.Height>300&&chart.Height>200&&large.Width==window.ClientSize.Width,"responsive table and graph");
                         Snap(large,Path.Combine(dir,"wide.png"));
+                        window.Width=600;Application.DoEvents();
+                        Check(window.Width==window.MinimumSize.Width,"clamp old narrow detailed width");
+                        foreach(string view in new[]{"Все за период","Запуски","CPU + GPU"}){
+                            Hit(large,view);
+                            var host=(Panel)large.Parent;
+                            Check(!host.VerticalScroll.Visible&&!host.HorizontalScroll.Visible&&host.ClientRectangle==large.Bounds,"no extra dashboard scroll "+view);
+                            int used=grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible);
+                            Check(!grid.Controls.OfType<HScrollBar>().Any(x=>x.Visible)&&used<=grid.ClientSize.Width-(grid.Controls.OfType<VScrollBar>().Any(x=>x.Visible)?SystemInformation.VerticalScrollBarWidth:0),"last column visible "+view);
+                        }
+                        Snap(large,Path.Combine(dir,"minimum.png"));window.Size=full;Application.DoEvents();
                         Hit(large,"Кратко");Check(window.Size==brief,"restore compact after switch");
                         Hit(small,"Подробнее");Console.WriteLine("expected {0}, actual {1}",full,window.Size);Check(window.Size==full,"restore details after switch");
                         window.Close();Application.DoEvents();Check(!window.Visible,"close to tray");

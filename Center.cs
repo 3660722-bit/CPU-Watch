@@ -9,34 +9,6 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace CpuWatch {
-    // A 5 x 7 LED readout. Keep the actual text available to accessibility clients.
-    sealed class MatrixNumber:Label {
-        static readonly byte[][] digits={
-            new byte[]{14,17,19,21,25,17,14},new byte[]{4,12,4,4,4,4,14},
-            new byte[]{14,17,1,2,4,8,31},new byte[]{30,1,1,14,1,1,30},
-            new byte[]{2,6,10,18,31,2,2},new byte[]{31,16,16,30,1,1,30},
-            new byte[]{14,16,16,30,17,17,14},new byte[]{31,1,2,4,8,8,8},
-            new byte[]{14,17,17,14,17,17,14},new byte[]{14,17,17,15,1,1,14}
-        };
-        public MatrixNumber(){AutoSize=false;DoubleBuffered=true;ResizeRedraw=true;}
-        protected override void OnPaint(PaintEventArgs e){
-            int unit=Math.Max(2,Math.Min(Height/8,Width/Math.Max(1,Text.Length*6)));
-            int left=1,top=(Height-7*unit)/2;
-            using(var lit=new SolidBrush(ForeColor))
-            using(var unlit=new SolidBrush(Color.FromArgb(34,51,70))){
-                for(int y=0;y<7;y++)
-                    for(int x=0;x<Width/unit;x++)
-                        e.Graphics.FillRectangle(unlit,left+x*unit,top+y*unit,unit-1,unit-1);
-                foreach(char d in Text){
-                    if(d<'0'||d>'9'){left+=3*unit;continue;}
-                    for(int y=0;y<7;y++)for(int x=0;x<5;x++)
-                        if((digits[d-'0'][y]&(16>>x))!=0)
-                            e.Graphics.FillRectangle(lit,left+x*unit,top+y*unit,unit-1,unit-1);
-                    left+=6*unit;
-                }
-            }
-        }
-    }
     sealed class Bars:Control {
         public Incident Group;
         public long LeftTime,RightTime,CursorTime;
@@ -108,8 +80,8 @@ namespace CpuWatch {
         public Center(string root,Archive db,Action<Signal> open,string query=""){
             folder=root;archive=db;navigate=open;
             Ui.Setup(this,Lang.T("CPU Watch · Центр диагностики","CPU Watch · Diagnostics"),1196,742);
-            Ui.Place(this,Ui.Label("CPU WATCH",16,Style.Mint,true),18,10,155,40);
-            Ui.Place(this,Ui.Label(Lang.T("Центр диагностики","Diagnostics"),15,Style.Ink,true),175,10,298,40);
+            Ui.Place(this,Ui.Brand(),18,10,175,40);
+            Ui.Place(this,Ui.Label(Lang.T("Центр диагностики","Diagnostics"),15,Style.Ink,true),201,10,315,40);
             days=Ui.Place(this,Ui.Choice(Lang.T("24 часа","24 hours"),Lang.T("7 дней","7 days"),Lang.T("30 дней","30 days")),526,18,122,30);days.SelectedIndex=1;
             days.SelectedIndexChanged+=(s,e)=>Reload();
             refresh=Ui.Place(this,Ui.Button(Lang.T("Обновить","Refresh"),Reload),659,13,119,36);

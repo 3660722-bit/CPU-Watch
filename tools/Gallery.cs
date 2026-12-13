@@ -113,9 +113,16 @@ namespace CpuWatch {
             }
             using(var w=new Form{AutoScaleMode=AutoScaleMode.None}){
                 var panel=new Dashboard(db,1,()=>{},()=>{},()=>{});
-                w.ClientSize=panel.Size;w.Controls.Add(panel);panel.Dock=DockStyle.Fill;Show(w);ResizeCheck(w,panel);
+                w.ClientSize=new Size(Dashboard.PreferredWidth,panel.Height);w.Controls.Add(panel);panel.Dock=DockStyle.Fill;Show(w);ResizeCheck(w,panel);
                 panel.UpdateFrame(f,new Snapshot(),Lang.T("Демонстрационные данные","Sample data"),"");Pump(420);
-                panel.Controls.OfType<Timeline>().Single().Peak();Pump(360);Save(panel,"history");
+                panel.Controls.OfType<Timeline>().Single().Peak();Pump(360);
+                var normal=w.ClientSize;
+                w.ClientSize=new Size(1028,normal.Height);ResizeCheck(w,panel);
+                using(var narrow=new Bitmap(panel.Width,panel.Height)){
+                    panel.DrawToBitmap(narrow,panel.ClientRectangle);
+                    narrow.Save(Path.Combine(output,"narrow.png"));
+                }
+                w.ClientSize=normal;Save(panel,"history");
             }
             using(var w=new Form{AutoScaleMode=AutoScaleMode.None}){
                 var mini=new CompactView(1,()=>{},()=>{},()=>{});
