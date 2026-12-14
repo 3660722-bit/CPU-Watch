@@ -148,8 +148,29 @@ namespace CpuWatch{
         Check(s.Total==200&&s.Idle==45&&s.Unknown==30,"idle and reused thread ID counted separately");
         s=new CoreSample(new[]{0,1});s.Begin(0,100);s.Switch(0,10,0,4);s.Switch(0,90,6,0);
         Check(s.Finish(start,stop).Count==0&&s.Unknown==180&&s.Idle==20,"missing switches and unobserved lanes stay unattributed");
+        var topology=new[]{
+            new CoreInfo{Kind="P",Number=0,Siblings=new[]{0,1}},
+            new CoreInfo{Kind="P",Number=1,Siblings=new[]{2,3}},
+            new CoreInfo{Kind="E",Number=2,Siblings=new[]{4}}};
+        long frequency=System.Diagnostics.Stopwatch.Frequency;
+        s=new CoreSample(topology,0);s.Begin(0,5*frequency);
+        s.Switch(0,frequency,4,6);s.Switch(1,2*frequency,4,0);
+        s.Switch(2,frequency,6,7);s.Switch(3,frequency,7,0);s.Switch(4,2*frequency,4,8);
+        using(var stream=new System.IO.MemoryStream()){
+            s.Write(new System.IO.BinaryWriter(stream));stream.Position=0;
+            s=new CoreSample(topology,0);s.Read(new System.IO.BinaryReader(stream));
+        }
+        rows=s.Finish(start,stop);
+        Check(rows.Count==1&&rows[0].Pid==20&&rows[0].Tid==6&&rows[0].ThreadBorn==2&&rows[0].Ticks==7*frequency,
+            "selected lanes determine rank and hottest thread after collector transfer");
+        Check(s.Portion(rows[0],1)==10&&s.Portion(rows[0],2)==40&&s.Load(1)==60&&s.Load(2)==100,
+            "same PID on other cores, sibling normalization and full core load");
+        Check(BalancePlanner.Destination(topology[0],topology[1],8)==3&&
+            BalancePlanner.Destination(topology[0],topology[2],ulong.MaxValue)==-1&&
+            BalancePlanner.Destination(topology[0],topology[0],ulong.MaxValue)==-1&&
+            BalancePlanner.Destination(topology[0],topology[1],0)==-1,"manual hints stay in class and skip unavailable cores");
         using(var current=System.Diagnostics.Process.GetCurrentProcess())
-            Check(CoreSample.Threads().Values.Any(t=>t.Pid==current.Id&&t.Born>0&&t.Name.Equals(current.ProcessName+".exe",StringComparison.OrdinalIgnoreCase)),"live Win64 thread ownership");
+            Check(CoreSample.Threads().Values.Any(t=>t.Pid==current.Id&&t.ProcessBorn==current.StartTime.ToFileTimeUtc()&&t.Born>0&&t.Name.Equals(current.ProcessName+".exe",StringComparison.OrdinalIgnoreCase)),"live Win64 thread ownership");
     }
     public static int Main(){
         try{

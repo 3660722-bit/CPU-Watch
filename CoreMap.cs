@@ -12,6 +12,7 @@ namespace CpuWatch {
         public int Package, Number;
         // Map labels count physical cores. Windows preference APIs address logical processors.
         public int Logical=-1;
+        public int[] Siblings;
         public string Kind="";
         public string[] Threads;
         public string Label {get{return Kind+Number.ToString("00");}}
@@ -71,7 +72,7 @@ namespace CpuWatch {
             foreach(var core in cores){
                 int slot=packages.FindIndex(p=>core.Threads.All(p.Threads.Contains));
                 if(slot<0)throw new InvalidOperationException();
-                items.Add(new CoreInfo{Package=slot,Number=items.Count,Logical=core.Threads.Count==1?core.Threads[0]:-1,Threads=core.Threads.Select(t=>names[t]).ToArray()});
+                items.Add(new CoreInfo{Package=slot,Number=items.Count,Siblings=core.Threads.ToArray(),Logical=core.Threads.Count==1?core.Threads[0]:-1,Threads=core.Threads.Select(t=>names[t]).ToArray()});
             }
             foreach(var group in items.GroupBy(c=>c.Package)){
                 var levels=group.Select(c=>cores[c.Number].Class).Distinct().OrderBy(n=>n).ToArray();
@@ -79,10 +80,10 @@ namespace CpuWatch {
             }
             return items.ToArray();
         }
-        internal static int[] Processors(int number){
-            if(GetActiveProcessorGroupCount()!=1||number<0)return null;
-            var core=Masks(0).ElementAtOrDefault(number);
-            return core==null?null:core.Threads.ToArray();
+        internal static CoreInfo[] PhysicalCores(){
+            if(GetActiveProcessorGroupCount()!=1)return new CoreInfo[0];
+            string[] order;
+            return Topology(out order);
         }
         public struct Counter {
             public long Time,Idle,Total;
@@ -161,7 +162,7 @@ namespace CpuWatch {
                     previous=null;
                 }
             }
-            var values=layout.Select(c=>new CoreInfo{Package=c.Package,Number=c.Number,Logical=c.Logical,Kind=c.Kind,Threads=c.Threads,
+            var values=layout.Select(c=>new CoreInfo{Package=c.Package,Number=c.Number,Logical=c.Logical,Siblings=c.Siblings,Kind=c.Kind,Threads=c.Threads,
                 Seconds=previous==null?0:(now[c.Threads[0]].Time-previous[c.Threads[0]].Time)/1e7,
                 Load=Average(c.Threads,previous,now,seconds)}).ToArray();
             previous=now;
@@ -356,13 +357,14 @@ namespace CpuWatch {
             PaintText(g,"100%",small,new Rectangle(w-S(43),top,S(42),line),Style.Muted,TextFormatFlags.Left);
         }
         protected override void OnScroll(ScrollEventArgs e){base.OnScroll(e);Invalidate();}
+        public BalancePlanner Planner;
         protected override void OnMouseUp(MouseEventArgs e){
             base.OnMouseUp(e);
             if(e.Button!=MouseButtons.Right)return;
             var hit=targets.FirstOrDefault(pair=>pair.Key.Contains(e.Location)).Value;
             if(hit==null||gpuTips.ContainsKey(hit))return;
             tip.Hide(this);
-            using(var window=new CoreActivity(hit.Label,logical?-1:hit.Number,false))
+            using(var window=new CoreActivity(hit.Label,logical?-1:hit.Number,Planner))
                 window.ShowDialog(FindForm());
         }
         protected override void OnMouseMove(MouseEventArgs e){

@@ -86,18 +86,42 @@ namespace CpuWatch {
                 GetThreadPriority(h)<=0&&GetThreadGroupAffinity(h,out a)&&a.Group==0&&a.Mask==systemMask&&
                 GetThreadSelectedCpuSets(h,IntPtr.Zero,0,out count)&&count==0&&!OwnsWindow(id);
         }
-        public bool Begin(out long total){
+        public bool Begin(out long total){return Open(false,out total);}
+        // A manual hint is limited to the exact TID observed in this sample.
+        // The automatic planner retains its separate application allowlist.
+        internal static int Preferred(CoreSample.Share row){
+            using(var thread=OpenThread(QueryThread,false,row.Tid)){
+                long born,end,k,u;Processor ideal;
+                if(!thread.IsInvalid&&GetProcessIdOfThread(thread)==row.Pid&&
+                    GetThreadTimes(thread,out born,out end,out k,out u)&&end==0&&born==row.ThreadBorn&&
+                    GetThreadIdealProcessorEx(thread,out ideal)&&ideal.Group==0)return ideal.Number;
+            }
+            return -1;
+        }
+        internal bool ApplyMeasured(int tid,long birth){
+            long total;
+            if(tid<=0||birth<=0||!Open(true,out total))return false;
+            var h=OpenThread(QueryThread|SetThreadInfo,false,tid);
+            try{
+                Processor current;
+                if(!Worker(h,tid,birth)||!GetThreadIdealProcessorEx(h,out current)||
+                    current.Group!=0||current.Number>=64||current.Same(desired)||!Eligible(out total))return false;
+                return Set(h,tid)&&Confirmed();
+            }finally{if(h!=worker)h.Dispose();}
+        }
+        bool Open(bool manual,out long total){
             total=0;
             if(target==null||target.Pid<=4||target.Born<=0||GetActiveProcessorGroupCount()!=1)return false;
             process=OpenProcess(QueryProcess,false,target.Pid);
             if(!Eligible(out total))return false;
             string path=ProcessMenu.ImagePath(target);
-            if(String.IsNullOrEmpty(path)||!BalanceReport.Known(Path.GetFileNameWithoutExtension(path))||
+            if(String.IsNullOrEmpty(path)||(!manual&&!BalanceReport.Known(Path.GetFileNameWithoutExtension(path)))||
                 !String.Equals(Path.GetFileName(path),target.Name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?target.Name:target.Name+".exe",StringComparison.OrdinalIgnoreCase)||
                 path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows)+"\\",StringComparison.OrdinalIgnoreCase))return false;
             using(var self=Process.GetCurrentProcess())
             using(var p=Process.GetProcessById(target.Pid)){
-                if(p.Id==self.Id||p.SessionId==0||p.SessionId!=self.SessionId||p.Threads.Count>256)return false;
+                if(p.Id==self.Id||p.SessionId==0||p.SessionId!=self.SessionId||(!manual&&p.Threads.Count>256))return false;
+                if(manual)return true;
                 foreach(ProcessThread t in p.Threads)using(t)
                 using(var h=OpenThread(QueryThread,false,t.Id)){
                     long born,end,k,u;ulong cycles;Processor prior;

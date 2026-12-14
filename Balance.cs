@@ -219,8 +219,60 @@ namespace CpuWatch {
         public BalanceRow Suggestion(Instance item){
             return Report==null||item==null?null:Report.Rows.FirstOrDefault(r=>r.Suggested&&r.Target.Key==item.Key);
         }
+        sealed class ManualHint {
+            public WorkerPreference Worker;
+            public string Label;
+            public int Logical;
+        }
+        readonly Dictionary<string,ManualHint> manual=new Dictionary<string,ManualHint>();
+        public int ManualCount{get{return manual.Count;}}
+        public string ManualLabel(Instance target){
+            ManualHint hint;
+            return manual.TryGetValue(target.Key,out hint)?hint.Label:null;
+        }
+        internal static int Destination(CoreInfo source,CoreInfo dest,ulong available){
+            if(source==null||dest==null||source.Number==dest.Number||source.Package!=dest.Package||
+                source.Kind!=dest.Kind||dest.Siblings==null)return -1;
+            foreach(int cpu in dest.Siblings)if(cpu>=0&&cpu<64&&(available&(1UL<<cpu))!=0)return cpu;
+            return -1;
+        }
+        internal bool CanMove(Instance target,int logical){
+            return logical>=0&&target.Pid>4&&target.Born>0&&!manual.ContainsKey(target.Key)&&
+                !manual.Values.Any(m=>m.Logical==logical)&&
+                !Live.Any(t=>t.Row.Target.Key==target.Key||t.Row.Logical==logical);
+        }
+        internal bool Move(CoreSample.Share row,int source,int dest){
+            var target=row.Target;
+            var cores=CoreReader.PhysicalCores();
+            var to=cores.FirstOrDefault(c=>c.Number==dest);
+            int cpu=Destination(cores.FirstOrDefault(c=>c.Number==source),to,BalanceReport.AvailableMask());
+            if(!CanMove(target,cpu))return false;
+            var worker=new WorkerPreference(target,cpu);
+            bool success=false;
+            try{
+                success=worker.ApplyMeasured(row.Tid,row.ThreadBorn);
+            }finally{
+                bool restored;
+                if(success||!worker.Restore(out restored)){
+                    manual[target.Key]=new ManualHint{Worker=worker,Label=to.Label,Logical=cpu};
+                    Changed();
+                }
+            }
+            return success;
+        }
+        bool RestoreManual(string key){
+            bool restored;
+            if(!manual[key].Worker.Restore(out restored))return false;
+            return manual.Remove(key);
+        }
+        public bool UndoManual(Instance target){
+            if(!manual.ContainsKey(target.Key))return true;
+            if(!RestoreManual(target.Key))return false;
+            Changed();return true;
+        }
         public bool CanStart(BalanceRow row){
             return !Busy&&Error==null&&Report!=null&&row!=null&&row.Suggested&&row.Logical>=0&&row.Logical<64&&
+                !manual.ContainsKey(row.Target.Key)&&!manual.Values.Any(m=>m.Logical==row.Logical)&&
                 !Live.Any(t=>t.Row.Logical==row.Logical||t.Row.Target.Key==row.Target.Key||String.Equals(t.Row.Name,row.Name,StringComparison.OrdinalIgnoreCase));
         }
         public void Start(BalanceRow single=null){
@@ -235,17 +287,18 @@ namespace CpuWatch {
             Changed();
         }
         public void Undo(Instance item=null){
+            foreach(string key in manual.Keys.Where(k=>item==null||k==item.Key).ToArray())RestoreManual(key);
             foreach(var t in Live.Where(x=>item==null||x.Row.Target.Key==item.Key).ToArray())
                 t.Stop(Lang.T("Отменено.","Cancelled."));
             Changed();
         }
         public bool Shutdown(){
             generation++;
-            for(int i=0;i<3&&Live.Any();i++){
+            for(int i=0;i<3&&(Live.Any()||ManualCount>0);i++){
                 if(i>0)System.Threading.Thread.Sleep(100*i);
                 Undo();
             }
-            return !Live.Any();
+            return !Live.Any()&&ManualCount==0;
         }
         public BalancePlanner(string folder,Archive archive,Action<string> logger=null){
             log=logger??delegate{};
@@ -302,6 +355,9 @@ namespace CpuWatch {
         // Called from the existing UI timer. Coalesce missed intervals after sleep.
         public void Tick(DateTime utc){
             bool update=false;
+            if(manual.Count!=0)
+                foreach(string key in manual.Where(x=>!x.Value.Worker.Confirmed()).Select(x=>x.Key).ToArray())
+                    update|=RestoreManual(key);
             if(trials.Count!=0)foreach(var trial in trials.Values)update|=trial.Tick(utc);
             if(update)Changed();
             if(Busy||Interval==0||utc<Next)return;
@@ -461,7 +517,7 @@ namespace CpuWatch {
             totals[0].Text=r==null?"":r.Samples.ToString("N0");
             totals[1].Text=r==null?"":r.Available.ToString();
             totals[2].Text=r==null?"":r.Count.ToString();
-            int active=plan.Live.Count(t=>t.Applied),waiting=plan.Live.Count(t=>!t.Applied);
+            int active=plan.ManualCount+plan.Live.Count(t=>t.Applied),waiting=plan.Live.Count(t=>!t.Applied);
             int count=r==null?0:r.Rows.Count(plan.CanStart);
             mode.Text=active+waiting==0&&plan.Automatic?Lang.T("Авто · ожидание проверки","Auto · waiting for next check"):
                 active+waiting==0?Lang.T("Наблюдение  ·  привязки не меняются","Preview  ·  no affinity changes"):
@@ -469,7 +525,8 @@ namespace CpuWatch {
             undo.Enabled=active+waiting>0;
             apply.Enabled=count>0&&filter.Text.Trim().Length==0;
             apply.Text=Lang.T("Применить все","Apply all")+(count>0?"  ("+count+")":"");
-            progress.Text=undo.Enabled?Lang.T("Три замера до и после. Если разброс нагрузки внутри группы не снизится, CPU Watch вернёт прежнее предпочтение.",
+            progress.Text=plan.ManualCount>0?Lang.T("Ручные предпочтения действуют до отмены, выхода или завершения потока.","Manual hints last until undone, CPU Watch exits or the thread ends."):
+                undo.Enabled?Lang.T("Три замера до и после. Если разброс нагрузки внутри группы не снизится, CPU Watch вернёт прежнее предпочтение.",
                 "Three samples before and after. CPU Watch restores the preference if load variation within the group does not decrease."):
                 plan.Automatic?auto.AccessibleDescription:
                 Lang.T("Только P → P и E → E. Сравниваем ядра со средним по их группе. Расписание обновляет рекомендации. Для пробного применения нажмите «Применить все».",

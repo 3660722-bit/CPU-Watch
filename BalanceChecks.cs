@@ -42,6 +42,27 @@ namespace CpuWatch {
                         }finally{worker.Restore(out restored);}
                     }
                     Check(success,"end to end on dedicated test child");
+                    known.Remove(name);
+                    var snapshot=CoreSample.Threads().Where(pair=>pair.Value.Pid==item.Pid).OrderBy(pair=>pair.Value.Born).First();
+                    var candidate=new CoreSample.Share{Pid=item.Pid,Name=snapshot.Value.Name,Born=snapshot.Value.ProcessBorn,
+                        Tid=snapshot.Key,ThreadBorn=snapshot.Value.Born};
+                    var plan=new BalancePlanner(Path.GetTempPath(),null);
+                    var available=BalanceReport.AvailableMask();
+                    var options=cores.Where(c=>BalanceReport.Allowed(c,available)).Take(3).ToArray();
+                    Check(options.Length>=3,"available manual targets");
+                    int prior=WorkerPreference.Preferred(candidate);
+                    Check(prior>=0,"read exact worker preference before move");
+                    candidate.ThreadBorn--;
+                    Check(!plan.Move(candidate,options[0].Number,options[1].Number)&&plan.ManualCount==0,"reused TID rejected");
+                    candidate.ThreadBorn++;
+                    var to=options.Skip(1).FirstOrDefault(c=>plan.Move(candidate,options[0].Number,c.Number));
+                    Check(to!=null&&plan.ManualLabel(item)==to.Label,"manual hint on measured child thread");
+                    Check(!plan.CanMove(item,options[0].Logical)&&plan.ManualCount==1,"duplicate manual hint blocked");
+                    child.Refresh();
+                    Check(mask==child.ProcessorAffinity&&priority==child.PriorityClass,"manual hint keeps all cores and priority");
+                    Check(WorkerPreference.Preferred(candidate)==to.Logical,"measured thread now prefers the requested core");
+                    Check(plan.UndoManual(item)&&plan.ManualCount==0&&WorkerPreference.Preferred(candidate)==prior,"manual undo");
+                    Check(plan.Move(candidate,options[0].Number,to.Number)&&plan.Shutdown()&&plan.ManualCount==0&&WorkerPreference.Preferred(candidate)==prior,"manual hint restored at shutdown");
                 }finally{known.Remove(name);stop.Set();child.WaitForExit(2000);}
             }
         }

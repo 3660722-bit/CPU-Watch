@@ -237,7 +237,7 @@ namespace CpuWatch {
             get{return planner;}
             set{
                 if(planner!=null)planner.Changed-=UpdateAuto;
-                planner=value;
+                planner=value;map.Planner=value;
                 if(planner!=null)planner.Changed+=UpdateAuto;
                 UpdateAuto();
             }

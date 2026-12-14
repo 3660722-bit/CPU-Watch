@@ -15,19 +15,14 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.4.2.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.3.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
         [STAThread] static void Main(string[] args) {
             Lang.Init(args);
 #if !STORE
-            if(args.Length>0&&args[0]=="--core-activity"){
-                SetProcessDPIAware();
-                Application.EnableVisualStyles();
-                CoreActivity.RunHelper(args);
-                return;
-            }
+            if(args.Length==2&&args[0]=="--core-activity"){CoreSample.Collect(args[1]);return;}
             if(args.Length>0&&args[0]=="--handle-service"){Environment.ExitCode=ProcessControl.ServiceRequest(args);return;}
             if(args.Length==2&&args[0]=="--temperature"){ThermalButton.Collect(args[1]);return;}
             if(args.Length==2&&args[0]=="--events"){Lifecycle.Collect(args[1]);return;}
@@ -241,7 +236,7 @@ namespace CpuWatch {
             menu.Items.Add(Lang.T("Открыть CPU Watch","Open CPU Watch"),null,(s,e)=>Show());
             menu.Items.Add(Lang.T("Балансировка","Balancing"),null,(s,e)=>OpenBalance());
             var undoHints=menu.Items.Add(Lang.T("Отменить балансировку","Undo balancing"),null,(s,e)=>planner.Undo());
-            menu.Opening+=(s,e)=>undoHints.Visible=planner.Live.Any();
+            menu.Opening+=(s,e)=>undoHints.Visible=planner.Live.Any()||planner.ManualCount>0;
             menu.Items.Add(Lang.T("Центр диагностики","Diagnostics"),null,(s,e)=>Diagnose());
             rules.AddToTray(menu);
             menu.Items.Add(Lang.T("Журнал","Log"),null,(s,e)=>OpenLog());

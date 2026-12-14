@@ -30,9 +30,11 @@ These are individual observations from development. A warning gives you a proces
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
 
-## CPU Watch 2.4.2
+## CPU Watch 2.4.3
 
-**Right-click a CPU core** in Compact and choose **Measure 5 s**. The portable edition asks for administrator access for a separate sampling window. Processes are ranked by their share of the selected core, with a separate row for each PID. On SMT cores the percentage covers all sibling logical processors. Idle time and intervals without a reliable thread match are shown separately. This is a fresh sample. Interrupts can affect the figures. A single Windows processor group and a known core layout are required.
+**Right-click a CPU core** in Compact and choose **Measure 5 s**. The portable edition requests administrator access for a short-lived, read-only collector. The results window stays at CPU Watch’s normal privilege level. Select a process to see its time on other cores during those same five seconds. Percentages are relative to each physical core, including its SMT siblings. Idle and unknown time are separate. Interrupts can affect the figures. A single Windows processor group and a known core layout are required.
+
+**Right-click a process → Suggest another core** to set a Windows scheduler preference for its busiest thread on the selected core. Targets in the same package and core class are ordered by measured load. The scheduler can still use all available cores. This is for accessible background workers without windows or custom CPU restrictions. Undo via the same menu or **Undo all** in Core optimization. CPU Watch restores its manual hints on normal exit.
 
 **Restart…** in Anomalies checks that the selected process is still the same instance. Review the target and confirm before it takes action. For a supported service, the prompt identifies the service being restarted.
 

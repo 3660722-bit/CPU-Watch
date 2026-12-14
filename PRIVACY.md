@@ -1,10 +1,10 @@
 # CPU Watch · Privacy / Конфиденциальность
 
-Loginov LLC · CPU Watch 2.4.2 · 2026-12-14
+Loginov LLC · CPU Watch 2.4.3 · 2026-12-14
 
 ## English
 
-CPU Watch keeps aggregate per-core utilization and sample durations locally for seven days, with hourly cleanup. An optional five-second core sample uses Windows scheduler events and local thread snapshots to calculate process shares in memory. CPU Watch does not save or upload this trace.
+CPU Watch keeps aggregate per-core utilization and sample durations locally for seven days, with hourly cleanup. An optional five-second core sample uses Windows scheduler events and local thread snapshots to calculate process shares in memory. The collector sends thread IDs and timing totals to the local monitor. CPU Watch does not save or upload this trace. Manual core preferences stay in memory until undone, thread termination or exit.
 
 Clicking the **ⓘ** button in Diagnostics opens a Google search in your default browser. The query contains the displayed process or service name and generic Windows search terms. CPU Watch leaves out the path, PID and event details. Your browser and Google may retain the query. Selecting a row does not start a search.
 
@@ -24,7 +24,7 @@ Questions or deletion help: [CPU Watch support](https://github.com/3660722-bit/C
 
 Вместе с историей на компьютере сохраняются доступные имена, PID и время создания родительских процессов. Для значков видимых строк CPU Watch запрашивает путь к файлу и хранит значки в памяти. Программа также запрашивает путь при открытии меню процесса и оптимизации ядер. При балансировке локальный журнал содержит идентификаторы процессов и потоков, предпочтения ядер и сравнение нагрузки CPU. Для показа свойств файла центр диагностики также использует данные процесса, регистрацию службы или событие Windows. Путь не записывается в историю и не включается в отчёты. При его копировании действуют ваши настройки буфера обмена Windows.
 
-Общая нагрузка отдельных ядер и длительность замеров хранятся локально семь дней с ежечасной очисткой. По запросу программа пять секунд собирает события планировщика Windows и сопоставляет их со списками потоков. Доли процессов вычисляются в памяти. CPU Watch не сохраняет и не отправляет эту трассировку.
+Общая нагрузка отдельных ядер и длительность замеров хранятся локально семь дней с ежечасной очисткой. По запросу программа пять секунд собирает события планировщика Windows и сопоставляет их со списками потоков. Доли процессов вычисляются в памяти. Сборщик передаёт идентификаторы потоков и суммарное время локальному монитору. CPU Watch не сохраняет трассировку и не передаёт её в сеть. Ручные предпочтения ядер хранятся в памяти до отмены, завершения потока или выхода.
 
 Программа не отправляет разработчику телеметрию, журналы или отчёты автоматически. Аккаунт не нужен. История хранится до 30 дней с точностью очистки до часа. При размере журнала около 1 МиБ остаётся одна предыдущая копия. Настройки, сохранённые отчёты и сетевые замеры могут оставаться до удаления. Для очистки завершите программу через трей и удалите папку CpuWatch в локальных данных приложения. Windows может перенаправить данные сборки из магазина в папку пакета. Экспортированные копии и исходные журналы Windows хранятся отдельно.
 
