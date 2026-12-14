@@ -12,30 +12,71 @@ namespace CpuWatch{
     static T Read<T>(object target,string field){return (T)target.GetType().GetField(field,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(target);}
     static void CheckCompact(Form form,CompactView small,DataGridView grid){
         var host=(Panel)small.Parent;
+        var balance=small.Controls.OfType<Button>().Single(x=>x.Text==Lang.T("Оптимизация ядер","Core optimization"));
+        var alerts=Read<Button>(small,"alerts");
+        Check(balance.Top==alerts.Top&&balance.Height==alerts.Height&&balance.Right<small.Controls["autoBalance"].Left&&small.Controls["autoBalance"].Right<alerts.Left&&
+            Read<Label>(small,"status").Right<balance.Left&&TextRenderer.MeasureText(balance.Text,balance.Font).Width<balance.Width,
+            "core balancing fits to the left of anomalies");
         Check(!form.MaximizeBox&&form.MinimumSize.Width==form.MaximumSize.Width&&form.Width==form.MinimumSize.Width,"fixed compact width");
         Check(!host.VerticalScroll.Visible&&!host.HorizontalScroll.Visible&&small.Bounds==host.ClientRectangle,"no empty viewport scrolling");
         Check(grid.ScrollBars==ScrollBars.Vertical&&!grid.Controls.OfType<HScrollBar>().Any(x=>x.Visible)&&grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible)<=grid.ClientSize.Width-(grid.Controls.OfType<VScrollBar>().Any(x=>x.Visible)?SystemInformation.VerticalScrollBarWidth:0),"all compact columns fit");
     }
-    static void CheckMenu(){
+    static void CheckCoreEdges(string dir){
+        foreach(float scale in new[]{1f,1.25f,1.5f,2f}){
+            using(var map=new CoreMap(scale){Size=new Size((int)(380*scale),(int)(250*scale))}){
+                var cores=Enumerable.Range(0,24).Select(i=>new CoreInfo{Number=i,Kind=i%12<2||i%12>9?"P":"E",
+                    Threads=new[]{"0,"+i},Load=new[]{0,33,12,1,75,100,0,25,50,98,68,100}[i%12],Seconds=1}).ToArray();
+                map.Display(cores,"Intel Ultra 9 275HX",false);
+                using(var image=new Bitmap(map.Width,map.Height)){
+                    map.DrawToBitmap(image,map.ClientRectangle);
+                    var cells=Read<System.Collections.Generic.Dictionary<Rectangle,CoreInfo>>(map,"targets");
+                    Check(cells.Count==24&&cells.All(pair=>{
+                        var r=pair.Key;
+                        int color=image.GetPixel(r.Left,r.Top).ToArgb();
+                        int fill=CoreMap.Heat(pair.Value.Load).ToArgb();
+                        return color==(pair.Value.Kind=="P"?Color.FromArgb(255,220,135):Color.FromArgb(100,182,248)).ToArgb()
+                            &&image.GetPixel(r.Right-1,r.Bottom-1).ToArgb()==color
+                            &&image.GetPixel(r.Left+1,r.Top+1).ToArgb()==fill
+                            &&image.GetPixel(r.Right-2,r.Bottom-2).ToArgb()==fill;
+                    }),"one-pixel P/E outlines and unchanged heat at "+scale);
+                    image.Save(Path.Combine(dir,"borders-"+(int)(100*scale)+".png"));
+                }
+            }
+        }
+    }
+    static void CheckMenu(string dir){
         using(var host=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-2000,-2000)})
         using(var grid=new ProcessGrid{AllowUserToAddRows=false,ReadOnly=true,Dock=DockStyle.Fill})
         using(var self=System.Diagnostics.Process.GetCurrentProcess()){
             host.Controls.Add(grid);grid.Columns.Add("name","Name");grid.Rows.Add("A");
             Instance item=new Entry{Name="Alpha",Pid=self.Id,Born=self.StartTime.ToFileTimeUtc()};
             Instance chosen=null;
-            var menu=ProcessMenu.Attach(grid,i=>item,p=>chosen=p);
+            var rules=new AlertRules(dir);
+            var menu=ProcessMenu.Attach(grid,i=>item,p=>chosen=p,rules);
             host.Show();Application.DoEvents();
             var cell=grid.GetCellDisplayRectangle(0,0,true);
             Action open=()=>typeof(Control).GetMethod("OnMouseUp",BindingFlags.Instance|BindingFlags.NonPublic)
                 .Invoke(grid,new object[]{new MouseEventArgs(MouseButtons.Right,1,cell.Left+3,cell.Top+3,0)});
             open();
-            Check(menu.Items.Count==8&&menu.Items[3].Enabled&&menu.Items[4].Enabled,"right-click enables live path and folder");
+            Check(menu.Items.Count==9&&menu.Items[3].Enabled&&menu.Items[4].Enabled,"right-click enables live path and folder");
             var old=item;item=new Instance{Name="Beta",Pid=self.Id};
+            var options=(ToolStripMenuItem)menu.Items[8];
+            Check(((ToolStripMenuItem)options.DropDownItems[1]).Checked,"default alert threshold");
+            options.DropDownItems[2].PerformClick();
+            Check(new AlertRules(dir).ProcessFactor("alpha.EXE")==2&&rules.ProcessFactor("Beta")==1,"alert rule keeps original row and survives restart");
             menu.Items[6].PerformClick();menu.Close();
             Check(chosen==old,"graph target survives row refresh");
             open();
             Check(!menu.Items[3].Enabled&&!menu.Items[4].Enabled&&menu.Items[1].Enabled&&menu.Items[7].Enabled,"history retains name and review without path");
-            menu.Close();host.Close();
+            menu.Close();
+            using(var tray=new ContextMenuStrip()){
+                rules.AddToTray(tray);
+                tray.Show(host,Point.Empty);
+                var entry=(ToolStripMenuItem)((ToolStripMenuItem)tray.Items[0]).DropDownItems[0];
+                entry.DropDownItems[1].PerformClick();tray.Close();
+                Check(new AlertRules(dir).ProcessFactor("Alpha")==1,"restore default from tray for exited process");
+            }
+            host.Close();
         }
     }
     static void Snap(Control c,string name){using(var image=new Bitmap(c.Width,c.Height)){c.DrawToBitmap(image,c.ClientRectangle);image.Save(name);}}
@@ -70,8 +111,12 @@ namespace CpuWatch{
         pair[0].Seconds=1.5;pair[0].Load=80;history.Add(pair);
         pair[0].Seconds=1;pair[0].Load=20;history.Add(pair);
         Check(history.Average(30)[0].Load==56&&history.Values[0].Seconds==2.5&&history.Average(2)[0].Load==50,"partial history, actual duration and weighted boundary");
+        var saturated=new[]{new CoreInfo{Load=100,Seconds=0.900002}};
+        var fullLoad=new CoreHistory(saturated);fullLoad.Add(saturated);
+        Check(fullLoad.Average(1)[0].Load==100,"saturated engine stays at 100 for fractional sample time");
         try{
-            CheckMenu();
+            CheckCoreEdges(dir);
+            CheckMenu(dir);
             using(var evt=new EventWaitHandle(false,EventResetMode.AutoReset)){
                 using(var idle=new Watch(evt,true,dir)){
                     idle.ExitThread();
@@ -86,6 +131,14 @@ namespace CpuWatch{
                     var small=Read<CompactView>(watch,"compact");var large=Read<Dashboard>(watch,"dashboard");
                     if(turn==0){
                         Check(small.Visible&&!large.Visible,"default compact");
+                        var saved=window.Bounds;
+                        window.WindowState=FormWindowState.Minimized;Application.DoEvents();
+                        Check(!window.Visible,"minimize compact to tray");
+                        watch.Show();Application.DoEvents();
+                        Check(window.Visible&&window.WindowState==FormWindowState.Normal&&window.Bounds==saved,"restore compact geometry from tray");
+                        var second=new Rectangle(-1920,0,1920,1040);
+                        Check(WindowMemory.Reachable(new Rectangle(-1850,30,800,640),second),"negative monitor coordinates are valid");
+                        Check(!WindowMemory.Reachable(new Rectangle(-1800,-100,800,640),second),"off-screen title bar");
                         Snap(small,Path.Combine(dir,"initial.png"));
                         Check(small.Controls.OfType<Pulse>().Count(x=>x.Text.Contains("—"))==2,"paint CPU + GPU before any sample");
                         var f=new Frame{T=Frame.Unix(DateTime.UtcNow)};f.V[0]=804;f.V[1]=257;f.V[2]=14500000;
@@ -94,10 +147,21 @@ namespace CpuWatch{
                         var table=small.Controls.OfType<DataGridView>().Single();
                         Check(table.RowCount==45&&(int)table[1,0].Value==32,"GPU leader outside CPU top 30");
                         Check((string)table[3,0].Value=="56,78%"&&table[2,0].InheritedStyle.ForeColor!=table[3,0].InheritedStyle.ForeColor,"GPU and CPU tints");
+                        var flags=new System.Collections.Generic.Dictionary<int,Incident>();
+                        flags[32]=new Incident(new[]{new Signal{Type="Нагрузка",Subject="Process 32",Time=f.T}});
+                        flags[1]=new Incident(new[]{new Signal{Type="Зависания",Subject="Process 1",Time=f.T}});
+                        flags[2]=new Incident(new[]{new Signal{Type="Рост ресурсов",Subject="Process 2",Time=f.T}});
+                        small.UpdateFrame(f,sn,"",flags);
+                        Check(table.Columns["Priority"].DisplayIndex==0&&(string)table[6,0].Value=="!"&&(string)table[6,3].Value=="","left priority column only flags affected rows");
                         Snap(small,Path.Combine(dir,"compact.png"));
+                        Action clickFlag=()=>typeof(DataGridView).GetMethod("OnColumnHeaderMouseClick",BindingFlags.Instance|BindingFlags.NonPublic)
+                            .Invoke(table,new object[]{new DataGridViewCellMouseEventArgs(6,-1,5,5,new MouseEventArgs(MouseButtons.Left,1,5,5,0))});
+                        clickFlag();Check((int)table[1,0].Value==2&&(int)table[1,1].Value==1&&(int)table[1,2].Value==32,"high, medium, low priority sort");
+                        clickFlag();clickFlag();Check((int)table[1,0].Value==32,"priority sort restores load order");
+                        small.UpdateFrame(f,sn,"");
                         window.Size=new Size(window.Width+138,window.Height+90);Application.DoEvents();brief=window.Size;
                         CheckCompact(window,small,table);
-                        Hit(small,"Ядра");
+                        Hit(small,"Cores");
                         var map=small.Controls.OfType<CoreMap>().Single();
                         var accessible=small.AccessibilityObject;
                         Check(accessible.GetChildCount()==small.Controls.Cast<Control>().Count(c=>c.Visible)&&Enumerable.Range(0,accessible.GetChildCount()).Select(i=>accessible.GetChild(i)).Contains(table.AccessibilityObject),"visible controls are accessible");
@@ -159,12 +223,12 @@ namespace CpuWatch{
                         map.Display(Enumerable.Range(0,16).Select(i=>new CoreInfo{Package=i/8,Number=i,Threads=new[]{"0,0"},Load=i*100.0/15}).ToArray(),"Mock",false);
                         Snap(small,Path.Combine(dir,"dual.png"));
                         Check(Read<CoreInfo[][]>(map,"packages").Length==2,"two packages");
-                        Hit(small,"Ядра");
+                        Hit(small,"Cores");
                         Check(Read<GpuReader>(map,"gpu")==null&&Read<CoreHistory[]>(map,"gpuHistory").Length==0,"stop GPU and release its history");
                         Check(!map.Visible&&Read<CoreHistory>(map,"history")==null&&!Read<System.Windows.Forms.Timer>(map,"timer").Enabled&&window.Size==brief,"stop when folded and restore");
                         CheckCompact(window,small,table);
-                        Hit(small,"Ядра");Check(window.Size==expanded,"remember own map size");
-                        Hit(small,"Ядра");
+                        Hit(small,"Cores");Check(window.Size==expanded,"remember own map size");
+                        Hit(small,"Cores");
                         Hit(small,"Подробнее");
                         Check(!small.Visible&&large.Visible,"expand");
                         var collapse=large.Controls.OfType<Button>().Single(b=>b.Text.Contains("Кратко"));
@@ -178,16 +242,38 @@ namespace CpuWatch{
                         Snap(large,Path.Combine(dir,"wide.png"));
                         window.Width=600;Application.DoEvents();
                         Check(window.Width==window.MinimumSize.Width,"clamp old narrow detailed width");
-                        foreach(string view in new[]{"Все за период","Запуски","CPU + GPU"}){
+                        foreach(string view in new[]{"Статистика","Запуски","Снимок"}){
                             Hit(large,view);
                             var host=(Panel)large.Parent;
                             Check(!host.VerticalScroll.Visible&&!host.HorizontalScroll.Visible&&host.ClientRectangle==large.Bounds,"no extra dashboard scroll "+view);
                             int used=grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible);
                             Check(!grid.Controls.OfType<HScrollBar>().Any(x=>x.Visible)&&used<=grid.ClientSize.Width-(grid.Controls.OfType<VScrollBar>().Any(x=>x.Visible)?SystemInformation.VerticalScrollBarWidth:0),"last column visible "+view);
                         }
-                        Snap(large,Path.Combine(dir,"minimum.png"));window.Size=full;Application.DoEvents();
+                        Snap(large,Path.Combine(dir,"minimum.png"));
+                        int narrow=grid.Columns.GetColumnCount(DataGridViewElementStates.Visible);
+                        for(int change=0;change<6;change++){
+                            window.Width=change%2==0?full.Width:window.MinimumSize.Width;
+                            Application.DoEvents();
+                            int visible=grid.Columns.GetColumnCount(DataGridViewElementStates.Visible);
+                            Check(visible==(large.Width>=Math.Round(Read<float>(large,"scale")*1500)?grid.ColumnCount:narrow)
+                                &&grid.Columns[14].Visible&&grid.Columns[14].DisplayIndex==4
+                                &&grid.Columns["Priority"].DisplayIndex==0&&grid.Columns["State"].DisplayIndex==3
+                                &&grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible)<=grid.ClientSize.Width-SystemInformation.VerticalScrollBarWidth,
+                                "resize keeps Parent and all active columns in view "+change);
+                        }
+                        window.Size=full;Application.DoEvents();
                         Hit(large,"Кратко");Check(window.Size==brief,"restore compact after switch");
                         Hit(small,"Подробнее");Console.WriteLine("expected {0}, actual {1}",full,window.Size);Check(window.Size==full,"restore details after switch");
+                        window.Location=new Point(-32000,-32000);
+                        watch.Show();Application.DoEvents();
+                        Check(Screen.AllScreens.Any(x=>WindowMemory.Reachable(window.Bounds,x.WorkingArea))&&window.Size==full,"recover lost detailed window");
+                        var normal=window.Bounds;
+                        window.WindowState=FormWindowState.Maximized;Application.DoEvents();
+                        window.WindowState=FormWindowState.Minimized;Application.DoEvents();
+                        watch.Show();Application.DoEvents();
+                        Check(window.Visible&&window.WindowState==FormWindowState.Maximized,"restore maximized from tray");
+                        window.WindowState=FormWindowState.Normal;Application.DoEvents();
+                        Check(window.Bounds==normal,"restore normal bounds after maximized tray cycle");
                         window.Close();Application.DoEvents();Check(!window.Visible,"close to tray");
                     }else if(turn==1){
                         Check(large.Visible&&window.Size==full,"restore mode and detailed size on restart");
@@ -200,7 +286,7 @@ namespace CpuWatch{
                         window.WindowState=FormWindowState.Normal;Application.DoEvents();
                         Check(window.Size==brief,"restore fixed width after switching");
                         Check(small.Controls.OfType<SecondsBox>().Single().Value==6,"persist manual interval across views");
-                        Hit(small,"Ядра");
+                        Hit(small,"Cores");
                         Hit(small,"Подробнее");
                         var map=small.Controls.OfType<CoreMap>().Single();
                         Check(!Read<System.Windows.Forms.Timer>(map,"timer").Enabled,"stop on switching to details");

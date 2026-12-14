@@ -51,17 +51,30 @@ namespace CpuWatch {
         public const long Life=30*86400;
         readonly string file;
         long lastClean=-1;
+        readonly string root;
+        long retryAt;
+        volatile bool initialized;
+        public Archive(string folder,bool lazy=false){
+            root=folder;file=Path.Combine(folder,"history.db");
+            if(!lazy)Open();
+        }
+        void Open(){
+            Directory.CreateDirectory(root);
+            Initialize();
+            initialized=true;
+        }
         static readonly string[] Fields={"cpu","gpu","ram","vram","shared","rd","wr","threads","priv","handles"};
-        public Archive(string folder){
-            Directory.CreateDirectory(folder);
-            file=Path.Combine(folder,"history.db");
+        void Initialize(){
             using(var db=new Db(file)){
                 db.Run("PRAGMA journal_mode=WAL");
                 db.Run("CREATE TABLE IF NOT EXISTS ticks(t INTEGER PRIMARY KEY,cpu,gpu,ram,vram,shared,rd,wr,threads,priv,handles,raw BLOB)");
+                db.Run("CREATE TABLE IF NOT EXISTS core_samples(t INTEGER PRIMARY KEY,ms INTEGER,layout INTEGER,loads BLOB)");
                 db.Run("CREATE TABLE IF NOT EXISTS series(h INTEGER,p INTEGER,b INTEGER,name TEXT,lo INTEGER,hi INTEGER,data BLOB,cs,cn,cm,gs,gn,gm,rm,vm,PRIMARY KEY(h,p,b)) WITHOUT ROWID");
                 db.Run("CREATE INDEX IF NOT EXISTS byprocess ON series(p,b,h)");
                 db.Run("CREATE TABLE IF NOT EXISTS events(t INTEGER,p INTEGER,name TEXT,start INTEGER)");
                 db.Run("CREATE INDEX IF NOT EXISTS bytime ON events(t)");
+                db.Run("CREATE TABLE IF NOT EXISTS parents(p INTEGER,b INTEGER,pp INTEGER,pb INTEGER,name TEXT,first INTEGER,seen INTEGER,PRIMARY KEY(p,b)) WITHOUT ROWID");
+                db.Run("CREATE INDEX IF NOT EXISTS parents_seen ON parents(seen)");
             }
         }
         static byte[] Pack(Action<BinaryWriter> write){
@@ -90,12 +103,12 @@ namespace CpuWatch {
                 w.Write(p.Pid);w.Write(p.Born);w.Write(p.Name);foreach(long v in p.V)Put(w,v);
             }});
         }
-        static void Each(byte[] bytes,long time,Action<Entry> action,Instance only=null){
+        static void Each(byte[] bytes,long time,Action<Entry> action,Instance only=null,string filterName=null){
             Unpack(bytes,r=>{
                 int count=r.ReadInt32();
                 for(int i=0;i<count;i++){
                     int pid=r.ReadInt32();long born=r.ReadInt64();string name=r.ReadString();
-                    bool keep=only==null||(only.Pid==pid&&only.Born==born);
+                    bool keep=(only==null||only.Pid==pid&&only.Born==born&&(String.IsNullOrEmpty(only.Name)||String.Equals(only.Name,name,StringComparison.OrdinalIgnoreCase)))&&(filterName==null||String.Equals(name,filterName,StringComparison.OrdinalIgnoreCase));
                     var item=keep?new Entry{Name=name,Pid=pid,Born=born,First=time,Last=time}:null;
                     for(int j=0;j<Fields.Length;j++){long value=Get(r);if(keep)item.V[j]=value;}
                     if(keep)action(item);
@@ -125,6 +138,8 @@ namespace CpuWatch {
         }
         // Commit each tick immediately. Transpose finished hours for fast per-process queries.
         void Compact(Db db,long h){
+            db.Run("BEGIN IMMEDIATE");
+            try{
             var blocks=new Dictionary<string,List<Entry>>();
             string where="t>="+h+" AND t<"+(h+3600)+" AND raw IS NOT NULL";
             db.Run("SELECT t,raw FROM ticks WHERE "+where+" ORDER BY t",s=>{
@@ -134,33 +149,155 @@ namespace CpuWatch {
                     list.Add(p);
                 });
             });
-            if(blocks.Count==0)return;
-            db.Run("BEGIN IMMEDIATE");
-            try{
+            // A clock correction can put a new tick inside an already packed hour.
+                // Merge only touched lifetimes. A repeated second keeps its first sample.
+                db.Run("SELECT p,b,name,data FROM series WHERE h="+h,s=>{
+                    int pid=(int)Db.N(s,0);long born=Db.N(s,1);string name=Db.S(s,2);
+                    List<Entry> entries;
+                    if(!blocks.TryGetValue(pid+"/"+born,out entries))return;
+                    Decode(Db.Bytes(s,3),h,h+3599,(time,values)=>entries.Add(new Entry{
+                        Pid=pid,Born=born,First=time,Last=time,Name=name,V=(long[])values.Clone()}));
+                    entries.Sort((x,y)=>x.First.CompareTo(y.First));
+                });
                 foreach(var a in blocks.Values){
                     var p=a[0];
                     var stats=new Instance();foreach(var item in a)stats.Include(item.First,item.V);
                     string numbers=String.Join(",",new long[]{stats.CpuSum,stats.CpuN,stats.CpuMax,stats.GpuSum,stats.GpuN,stats.GpuMax,stats.RamMax,stats.VramMax});
-                    db.Run("INSERT INTO series VALUES("+h+","+p.Pid+","+p.Born+",?2,"+p.First+","+a.Last().Last+",?1,"+numbers+")",null,Vector(a,h),p.Name);
+                    db.Run("INSERT OR REPLACE INTO series VALUES("+h+","+p.Pid+","+p.Born+",?2,"+p.First+","+a.Last().Last+",?1,"+numbers+")",null,Vector(a,h),p.Name);
                 }
                 db.Run("UPDATE ticks SET raw=NULL WHERE "+where);
                 db.Run("COMMIT");
             }catch{db.Run("ROLLBACK");throw;}
         }
         public void Save(Frame frame){
+            long now=System.Diagnostics.Stopwatch.GetTimestamp();
+            if(!initialized&&now<retryAt)throw new IOException(Lang.T("Повторное открытие истории отложено","History retry pending"));
+            try{
+                if(!initialized)Open();
+                SaveTick(frame,now);
+            }catch(IOException){
+                initialized=false;
+                retryAt=now+30*System.Diagnostics.Stopwatch.Frequency;
+                throw;
+            }
+        }
+        // One record per lifetime, independent of the original compressed sample format.
+        // The writer only touches new lifetimes and refreshes retention once per hour.
+        Dictionary<string,Creator> creators;
+        long linkHour=-1;
+        // Separate layouts if a CPU or BIOS change renumbers cores or changes SMT.
+        static long Layout(CoreInfo[] cores){
+            unchecked{
+                long hash=17;
+                foreach(var core in cores){
+                    hash=hash*31+core.Package;hash=hash*31+core.Number;
+                    hash=hash*31+core.Logical;hash=hash*31+(core.Kind=="P"?1:core.Kind=="E"?2:0);
+                    foreach(var thread in core.Threads){
+                        foreach(char c in thread)hash=hash*31+c;
+                        hash=hash*31-1;
+                    }
+                }
+                return hash;
+            }
+        }
+        static void SaveCores(Db db,Frame f){
+            var cores=f.Cores;
+            if(cores==null||cores.Length==0||!cores.Any(c=>c.Kind=="P"))return;
+            int ms=(int)Math.Round(cores[0].Seconds*1000);
+            if(ms<1000||ms>22000)return;
+            var data=new byte[cores.Length*2];
+            for(int i=0;i<cores.Length;i++){
+                double load=cores[i].Load;
+                if(!(load>=0&&load<=100))return;
+                int n=(int)Math.Round(load*100);
+                data[2*i]=(byte)n;data[2*i+1]=(byte)(n>>8);
+            }
+            db.Run("INSERT OR IGNORE INTO core_samples VALUES("+f.T+","+ms+","+Layout(cores)+",?1)",null,data);
+        }
+        internal double CoreMeans(long from,long to,CoreInfo[] cores){
+            if(cores.Length==0)return 0;
+            var totals=new long[cores.Length];long span=0;
+            using(var db=new Db(file)){
+                db.Run("SELECT t,ms,loads FROM core_samples WHERE t>"+from+" AND t<="+to+" AND layout="+Layout(cores),s=>{
+                    var data=Db.Bytes(s,2);
+                    long ms=Math.Min(Db.N(s,1),(Db.N(s,0)-from)*1000);
+                    if(ms<=0||ms>22000||data.Length!=totals.Length*2)return;
+                    for(int i=0;i<totals.Length;i++)totals[i]+=ms*(data[2*i]+256*data[2*i+1]);
+                    span+=ms;
+                });
+            }
+            if(span<60000)return 0;
+            for(int i=0;i<cores.Length;i++)cores[i].RecentMean=totals[i]/(100.0*span);
+            foreach(var group in cores.GroupBy(c=>new {c.Package,c.Kind})){
+                double mean=group.Average(c=>c.RecentMean);
+                foreach(var c in group)c.ClassMean=mean;
+            }
+            return span/1000.0;
+        }
+        static void ReadParents(Db db,long from,long to,IEnumerable<Instance> rows){
+            var byKey=rows.Where(p=>p.Born>0).ToDictionary(p=>p.Key);
+            if(byKey.Count==0)return;
+            db.Run("SELECT p,b,pp,pb,name FROM parents WHERE seen>="+(from/3600*3600)+" AND first<="+to,s=>{
+                Instance p;
+                if(byKey.TryGetValue(Db.N(s,0)+"/"+Db.N(s,1),out p)){
+                    p.Parent=new Creator{Pid=(int)Db.N(s,2),Born=Db.N(s,3),Name=Db.S(s,4)};
+                }
+            });
+        }
+        void WriteFrame(Db db,Frame frame,long h){
+            bool rollover=linkHour!=h;
+            var next=new Dictionary<string,Creator>();
+            if(creators==null){
+                // On restart, keep verified names for processes whose parent already exited.
+                var missing=frame.Rows.Where(p=>p.Parent!=null&&p.Parent.Born==0).ToArray();
+                ReadParents(db,frame.T-Life,frame.T,missing);
+            }
+            db.Run("BEGIN IMMEDIATE");
+            try{
+                db.Run("INSERT OR IGNORE INTO ticks VALUES("+frame.T+","+String.Join(",",frame.V)+",?1)",null,Raw(frame));
+                SaveCores(db,frame);
+                foreach(var p in frame.Rows){
+                    if(p.Parent==null||p.Born<=0)continue;
+                    string key=p.Key;
+                    Creator old;
+                    if(creators!=null&&creators.TryGetValue(key,out old)&&old.Pid==p.Parent.Pid&&
+                       (old.Born>0||p.Parent.Born==0)){
+                        p.Parent=old;
+                        next[key]=old;
+                        if(!rollover)continue;
+                    }
+                    var link=p.Parent;
+                    next[key]=link;
+                    string id="p="+p.Pid+" AND b="+p.Born;
+                    db.Run("INSERT OR REPLACE INTO parents VALUES("+p.Pid+","+p.Born+","+link.Pid+","+link.Born+",?2,"+
+                        "coalesce((SELECT min(first,"+frame.T+") FROM parents WHERE "+id+"),"+frame.T+"),"+
+                        "coalesce((SELECT max(seen,"+h+") FROM parents WHERE "+id+"),"+h+"))",null,null,link.Name??"");
+                }
+                db.Run("COMMIT");
+                creators=next;linkHour=h;
+            }catch{db.Run("ROLLBACK");throw;}
+        }
+        void SaveTick(Frame frame,long now){
             using(var db=new Db(file)){
                 db.Run("PRAGMA synchronous=NORMAL");
                 long h=frame.T/3600*3600;
-                db.Run("INSERT OR IGNORE INTO ticks VALUES("+frame.T+","+String.Join(",",frame.V)+",?1)",null,Raw(frame));
-                if(lastClean!=h){
+                WriteFrame(db,frame,h);
+                if(lastClean!=h&&now>=retryAt){
+                    try{
                     long cut=frame.T-Life;
+                    db.Run("DELETE FROM parents WHERE seen<"+(cut/3600*3600));
                     db.Run("DELETE FROM ticks WHERE t<"+cut);
+                    db.Run("DELETE FROM core_samples WHERE t<"+(frame.T-7*86400));
                     db.Run("DELETE FROM series WHERE h<"+(cut/3600*3600));
                     db.Run("DELETE FROM events WHERE t<"+(cut*1000));
                     var hours=new List<long>();
                     db.Run("SELECT DISTINCT t/3600 FROM ticks WHERE t<"+h+" AND raw IS NOT NULL",s=>hours.Add(Db.N(s,0)*3600));
                     foreach(long hour in hours)Compact(db,hour);
                     lastClean=h;
+                    }catch(IOException ex){
+                        retryAt=now+60*System.Diagnostics.Stopwatch.Frequency;
+                        throw new InvalidDataException(Lang.T("Замер сохранён. Ошибка упаковки · ","Sample saved. Compression failed · ")+ex.Message,ex);
+                    }
                 }
             }
         }
@@ -180,6 +317,7 @@ namespace CpuWatch {
                         if(time==t)f.Rows.Add(new Entry{Pid=(int)Db.N(s,0),Born=Db.N(s,1),Name=Db.S(s,2),First=t,Last=t,V=v});
                     });
                 });
+                if(found)ReadParents(db,t,t,f.Rows);
                 return found?f:null;
             }
         }
@@ -189,15 +327,41 @@ namespace CpuWatch {
                 db.Run("BEGIN");
                 if(process==null)db.Run("SELECT t,"+Fields[metric]+" FROM ticks WHERE t BETWEEN "+from+" AND "+to+" ORDER BY t",s=>dots.Add(new Dot(Db.N(s,0),Db.N(s,1))));
                 else{
-                    db.Run("SELECT h,data FROM series WHERE p="+process.Pid+" AND b="+process.Born+" AND h BETWEEN "+(from/3600*3600)+" AND "+to+" ORDER BY h",s=>{
+                    db.Run("SELECT h,data,name FROM series WHERE p="+process.Pid+" AND b="+process.Born+" AND h BETWEEN "+(from/3600*3600)+" AND "+to+" ORDER BY h",s=>{
+                        if(!String.IsNullOrEmpty(process.Name)&&!String.Equals(process.Name,Db.S(s,2),StringComparison.OrdinalIgnoreCase))return;
                         Decode(Db.Bytes(s,1),Db.N(s,0),to,(time,v)=>{if(time>=from)dots.Add(new Dot(time,v[metric]));});
                     });
                     db.Run("SELECT t,raw FROM ticks WHERE raw IS NOT NULL AND t BETWEEN "+from+" AND "+to+" ORDER BY t",s=>{
                         Each(Db.Bytes(s,1),Db.N(s,0),p=>dots.Add(new Dot(p.First,p.V[metric])),process);
+
                     });
                 }
             }
+            for(int i=1;i<dots.Count;i++)if(dots[i].Time<dots[i-1].Time){
+                dots.Sort((a,b)=>a.Time.CompareTo(b.Time));break;
+            }
             return dots;
+        }
+        // Fetch lifetimes only on request. Do not decode every process's compressed history.
+        public List<Instance> NamedRuns(string name,long from,long to){
+            var runs=new Dictionary<string,Instance>();
+            using(var db=new Db(file)){
+                db.Run("BEGIN");
+                db.Run("SELECT p,b,min(lo),max(hi) FROM series WHERE h BETWEEN "+(from/3600*3600)+" AND "+to+
+                    " AND hi>="+from+" AND lo<="+to+" AND name=?2 COLLATE NOCASE GROUP BY p,b",s=>{
+                    var item=new Instance{Name=name,Pid=(int)Db.N(s,0),Born=Db.N(s,1),First=Db.N(s,2),Last=Db.N(s,3)};
+                    runs[item.Key]=item;
+                },null,name);
+                db.Run("SELECT t,raw FROM ticks WHERE raw IS NOT NULL AND t BETWEEN "+from+" AND "+to+" ORDER BY t",s=>
+                    Each(Db.Bytes(s,1),Db.N(s,0),p=>{
+                        Instance prior;
+                        if(runs.TryGetValue(p.Key,out prior)){
+                            prior.First=Math.Min(prior.First,p.First);prior.Last=Math.Max(prior.Last,p.Last);
+                        }
+                        else runs.Add(p.Key,new Instance{Name=name,Pid=p.Pid,Born=p.Born,First=p.First,Last=p.Last});
+                    },null,name));
+            }
+            return runs.Values.OrderByDescending(x=>x.First).ThenByDescending(x=>x.Last).ToList();
         }
         public List<Instance> List(long from,long to){
             var runs=new Dictionary<string,Instance>();
@@ -217,6 +381,7 @@ namespace CpuWatch {
                     if(p.First>0)merge(p);
                 });
                 db.Run("SELECT t,raw FROM ticks WHERE raw IS NOT NULL AND t BETWEEN "+from+" AND "+to,s=>Each(Db.Bytes(s,1),Db.N(s,0),p=>{p.Include(p.First,p.V);merge(p);}));
+                ReadParents(db,from,to,runs.Values);
             }
             return runs.Values.ToList();
         }

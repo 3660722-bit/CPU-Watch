@@ -64,7 +64,7 @@ namespace CpuWatch {
         static string Value(string field,string unit){double v;return double.TryParse(field.Trim(),System.Globalization.NumberStyles.Any,System.Globalization.CultureInfo.InvariantCulture,out v)?field.Trim()+" "+unit:"—";}
         public static string Inspect(){
             var lines=new List<string>{Lang.T("  СИСТЕМА    ","  SYSTEM    ")+DateTime.Now.ToString("dd MMM HH:mm:ss")};
-            lines.AddRange(Device("SELECT Name,CurrentClockSpeed,NumberOfLogicalProcessors FROM Win32_Processor",p=>"  "+p["Name"]+"    "+p["NumberOfLogicalProcessors"]+Lang.T(" потоков    "," threads    ")+p["CurrentClockSpeed"]+Lang.T(" МГц"," MHz")));
+            lines.AddRange(Device("SELECT Name,CurrentClockSpeed,NumberOfLogicalProcessors FROM Win32_Processor",p=>"  "+p["Name"]+"    "+p["NumberOfLogicalProcessors"]+Lang.T(" потоков    "," threads    ")+p["CurrentClockSpeed"]+" MHz"));
             lines.AddRange(Device("SELECT Name FROM Win32_VideoController",p=>"  "+p["Name"]));
             var sensors=Device("SELECT Name,Value FROM Sensor WHERE SensorType='Temperature'",p=>"  "+p["Name"]+"   "+Convert.ToDouble(p["Value"]).ToString("0.#")+" °C",@"root\LibreHardwareMonitor").Take(12).ToArray();
             if(sensors.Length>0)lines.AddRange(sensors);
@@ -81,7 +81,7 @@ namespace CpuWatch {
                         int i=0;
                         foreach(var row in output.Result.Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries)){
                             var col=row.Split(',');if(col.Length!=6)continue;
-                            lines.Add("\r\n  NVIDIA "+i+++"   "+Value(col[0],"°C")+"    GPU "+Value(col[1],"%")+"    "+Value(col[2],Lang.T("МГц","MHz"))+"    "+Value(col[3],Lang.T("Вт","W")));
+                            lines.Add("\r\n  NVIDIA "+i+++"   "+Value(col[0],"°C")+"    GPU "+Value(col[1],"%")+"    "+Value(col[2],"MHz")+"    "+Value(col[3],"W"));
                             string state=col.Skip(4).Any(x=>x.Trim()=="Active")?Lang.T("активно","active"):col.Skip(4).All(x=>x.Trim()=="Not Active")?Lang.T("не зафиксировано","not observed"):Lang.T("нет данных","no data");
                             lines.Add(Lang.T("  Тепловое ограничение частоты    ","  Thermal throttling    ")+state);
                         }

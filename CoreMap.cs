@@ -10,10 +10,12 @@ using System.Windows.Forms;
 namespace CpuWatch {
     sealed class CoreInfo {
         public int Package, Number;
+        // Map labels count physical cores. Windows preference APIs address logical processors.
+        public int Logical=-1;
         public string Kind="";
         public string[] Threads;
         public string Label {get{return Kind+Number.ToString("00");}}
-        public double Load=-1;
+        public double Load=-1,RecentMean=-1,ClassMean=-1;
         public double Seconds;
     }
     sealed class CoreReader {
@@ -69,7 +71,7 @@ namespace CpuWatch {
             foreach(var core in cores){
                 int slot=packages.FindIndex(p=>core.Threads.All(p.Threads.Contains));
                 if(slot<0)throw new InvalidOperationException();
-                items.Add(new CoreInfo{Package=slot,Number=items.Count,Threads=core.Threads.Select(t=>names[t]).ToArray()});
+                items.Add(new CoreInfo{Package=slot,Number=items.Count,Logical=core.Threads.Count==1?core.Threads[0]:-1,Threads=core.Threads.Select(t=>names[t]).ToArray()});
             }
             foreach(var group in items.GroupBy(c=>c.Package)){
                 var levels=group.Select(c=>cores[c.Number].Class).Distinct().OrderBy(n=>n).ToArray();
@@ -110,7 +112,7 @@ namespace CpuWatch {
         long[] cpuTimes;
         string[] order;
         public bool Fast {get{return cpuTimes!=null;}}
-        public CoreInfo[] Read(){
+        public CoreInfo[] Read(int seconds=1,bool fastOnly=false){
             if(Model==null){
                 Model="CPU";
                 try{
@@ -138,6 +140,7 @@ namespace CpuWatch {
                 if(now.Count==0){cpuTimes=null;previous=null;}
             }
             if(cpuTimes==null){
+                if(fastOnly)return new CoreInfo[0];
                 using(var q=new ManagementObjectSearcher("SELECT Name,Timestamp_Sys100NS,PercentIdleTime FROM Win32_PerfRawData_Counters_ProcessorInformation"))
                 using(var rows=q.Get())foreach(ManagementBaseObject item in rows)using(item){
                     string key=(string)item["Name"];int num;
@@ -153,9 +156,9 @@ namespace CpuWatch {
                     previous=null;
                 }
             }
-            var values=layout.Select(c=>new CoreInfo{Package=c.Package,Number=c.Number,Kind=c.Kind,Threads=c.Threads,
+            var values=layout.Select(c=>new CoreInfo{Package=c.Package,Number=c.Number,Logical=c.Logical,Kind=c.Kind,Threads=c.Threads,
                 Seconds=previous==null?0:(now[c.Threads[0]].Time-previous[c.Threads[0]].Time)/1e7,
-                Load=Average(c.Threads,previous,now,1)}).ToArray();
+                Load=Average(c.Threads,previous,now,seconds)}).ToArray();
             previous=now;
             return values;
         }
@@ -201,7 +204,8 @@ namespace CpuWatch {
                     double dt=Math.Min(widths[slot],seconds-span);
                     total+=value*dt;span+=dt;
                 }
-                Values[i].Load=span>0?total/(span*100):-1;
+                // Fractional sample widths can round a saturated engine just above 100.
+                Values[i].Load=span>0?Math.Min(100,total/(span*100)):-1;
                 Values[i].Seconds=span;
             }
             return Values;

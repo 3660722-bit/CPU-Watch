@@ -5,31 +5,98 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
 
 namespace CpuWatch {
     // Read the executable only on demand. The history never stores paths.
     static class ProcessMenu {
         [DllImport("kernel32.dll")]
-        static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+        internal static extern SafeWaitHandle OpenProcess(uint access,bool inherit,int pid);
         [DllImport("kernel32.dll")]
-        static extern bool GetProcessTimes(IntPtr handle,out long created,out long exited,out long kernel,out long user);
+        static extern bool GetProcessTimes(SafeWaitHandle handle,out long created,out long exited,out long kernel,out long user);
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
-        static extern bool QueryFullProcessImageName(IntPtr handle,int flags,StringBuilder path,ref int size);
-        [DllImport("kernel32.dll")]
-        static extern bool CloseHandle(IntPtr handle);
+        static extern bool QueryFullProcessImageName(SafeWaitHandle handle,int flags,StringBuilder path,ref int size);
 
         internal static string ImagePath(Instance row){
             if(row.Pid<=0||row.Born<=0)return null;
-            IntPtr handle=OpenProcess(0x1000,false,row.Pid); // PROCESS_QUERY_LIMITED_INFORMATION
-            if(handle==IntPtr.Zero)return null;
+            using(var handle=OpenProcess(0x1000,false,row.Pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+                return ImagePath(handle,row.Born);
+        }
+        internal static string ImagePath(SafeWaitHandle handle,long expectedBirth){
+            if(handle.IsInvalid||expectedBirth<=0)return null;
+            long born,exit,kernel,user;
+            // Both timestamps are Windows FILETIME. Never use a recycled PID.
+            if(!GetProcessTimes(handle,out born,out exit,out kernel,out user)||born!=expectedBirth||exit!=0)return null;
+            int size=32768;
+            var path=new StringBuilder(size);
+            return QueryFullProcessImageName(handle,0,path,ref size)&&size>0?path.ToString():null;
+        }
+
+        [DllImport("shell32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)]
+        static extern bool SHObjectProperties(IntPtr parent,uint type,string path,string page);
+        internal static bool ShowProperties(IntPtr parent,string path){
+            return !String.IsNullOrEmpty(path)&&File.Exists(path)&&SHObjectProperties(parent,2,path,null);
+        }
+        internal static string SearchUrl(Signal item){
+            if(item==null||String.IsNullOrWhiteSpace(item.Subject))return null;
+            // Subjects can also be marker titles, device identifiers or imported log names.
+            string name=Evidence.Clean(item.Subject).Trim();
+            if(name.Length==0||name==Lang.T("Неизвестно","Unknown")||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0)return null;
+            bool service=item.Type==Lang.T("Службы","Services");
+            if(!service&&item.Type!=Lang.T("Запуски","Starts")&&item.Type!=Lang.T("Рост ресурсов","Resource growth")&&
+                item.Type!=Lang.T("Нагрузка","Load")&&item.Type!=Lang.T("Падения","Crashes")&&item.Type!=Lang.T("Зависания","Hangs")&&
+                item.Type!=Lang.T("Предупреждения","Warnings")&&
+                !(item.Type==Lang.T("Отчёты WER","WER reports")&&name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)))return null;
+            string query="\""+name+"\" "+(service?Lang.T("служба Windows","Windows service"):Lang.T("что за процесс Windows","Windows process"));
+            return "https://www.google.com/search?q="+Uri.EscapeDataString(query);
+        }
+        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
+        static extern IntPtr OpenSCManager(string machine,string database,uint access);
+        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
+        static extern bool GetServiceKeyName(IntPtr manager,string displayName,StringBuilder key,ref int length);
+        [DllImport("advapi32.dll")]
+        static extern bool CloseServiceHandle(IntPtr handle);
+        static string ServiceImage(string name){
+            var manager=OpenSCManager(null,null,1);
+            if(manager==IntPtr.Zero)return null;
             try{
-                long born,exit,kernel,user;
-                // Both timestamps are Windows FILETIME. Never use a recycled PID.
-                if(!GetProcessTimes(handle,out born,out exit,out kernel,out user)||born!=row.Born||exit!=0)return null;
-                int size=32768;
-                var path=new StringBuilder(size);
-                return QueryFullProcessImageName(handle,0,path,ref size)&&size>0?path.ToString():null;
-            }finally{CloseHandle(handle);}
+                int size=512;
+                var key=new StringBuilder(size);
+                if(!GetServiceKeyName(manager,name,key,ref size))return null;
+                using(var service=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+key)){
+                    string command=service==null?null:service.GetValue("ImagePath") as string;
+                    if(String.IsNullOrWhiteSpace(command))return null;
+                    command=command.Trim();
+                    if(command.StartsWith("\""))return command.Split('"')[1];
+                    return command.Split(' ')[0];
+                }
+            }finally{CloseServiceHandle(manager);}
+        }
+        // Only resolve an exact instance, a matching local event image, or the registered service binary.
+        internal static string DiagnosticImage(Signal item,Frame nearest=null){
+            try{
+                if(item==null)return null;
+                string path=null;
+                if(item.Run!=null)path=ImagePath(item.Run);
+                else if(item.Born>0)path=ImagePath(new Instance{Pid=item.Pid,Born=item.Born});
+                else if(item.Type==Lang.T("Службы","Services"))path=ServiceImage(item.Subject);
+                else if(!String.IsNullOrEmpty(item.EventImage)){
+                    if(String.Equals(Path.GetFileName(item.EventImage),item.Subject,StringComparison.OrdinalIgnoreCase))path=item.EventImage;
+                }else if(nearest!=null&&item.Pid>0&&Math.Abs(nearest.T-item.Time)<=10){
+                    foreach(var p in nearest.Rows){
+                        if(p.Pid!=item.Pid||!String.Equals(AlertRules.Key(p.Name),AlertRules.Key(item.Subject),StringComparison.OrdinalIgnoreCase))continue;
+                        long started=(p.Born-116444736000000000L)/10000000;
+                        if(item.Type==Lang.T("Запуски","Starts")?Math.Abs(started-item.Time)<=1:started<=item.Time)
+                            path=ImagePath(p);
+                        break;
+                    }
+                }
+                if(String.IsNullOrEmpty(path)||path.Length<4||path[1]!=':'||path[2]!='\\'||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))return null;
+                return File.Exists(path)?path:null;
+            }catch(Exception ex){
+                if(ex is IOException||ex is UnauthorizedAccessException||ex is ArgumentException||ex is System.Security.SecurityException||ex is NotSupportedException)return null;
+                throw;
+            }
         }
 
         internal static string Summary(Instance row,bool names){
@@ -71,43 +138,81 @@ namespace CpuWatch {
             }
         }
 
-        public static ContextMenuStrip Attach(DataGridView grid,Func<int,Instance> lookup,Action<Instance> graph){
-            var menu=new ContextMenuStrip{BackColor=Style.Panel,ForeColor=Style.Ink,ShowImageMargin=false,Renderer=new DarkMenu(),Font=grid.Font};
-            grid.Disposed+=(s,e)=>menu.Dispose();
+        internal static ContextMenuStrip CreateMenu(Control owner){
+            var menu=new ContextMenuStrip{BackColor=Style.Panel,ForeColor=Style.Ink,ShowImageMargin=false,Renderer=new DarkMenu(),Font=owner.Font};
+            owner.Disposed+=(s,e)=>menu.Dispose();
+            return menu;
+        }
+        internal static void AddCommand(ContextMenuStrip menu,string label,Action action,string unavailable=null){
+            var item=new ToolStripMenuItem(label){ForeColor=Style.Ink,Padding=new Padding(6,4,6,4),Enabled=action!=null};
+            if(action==null)item.ToolTipText=unavailable??Lang.T("Не удалось проверить путь к файлу.","Could not verify the file path.");
+            else item.Click+=(s,e)=>{
+                try{action();}
+                catch(Exception ex){
+                    if(!(ex is ExternalException||ex is IOException||ex is UnauthorizedAccessException||ex is InvalidOperationException||ex is System.ComponentModel.Win32Exception))throw;
+                    MessageBox.Show(menu.SourceControl,ex.Message,"CPU Watch",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                }
+            };
+            menu.Items.Add(item);
+        }
+        internal static void AddIdentity(ContextMenuStrip menu,string name,int pid,string path,Action<string> copy){
+            string title=name.Length>46?name.Substring(0,43)+"…":name;
+            if(pid>0)title+="   ·   PID "+pid;
+            menu.Items.Add(new ToolStripLabel(title.Replace("&","&&")){ForeColor=Style.Mint,Padding=new Padding(6,5,6,5),ToolTipText=name});
+            AddCommand(menu,Lang.T("Копировать имя","Copy name"),()=>copy(name));
+            AddCommand(menu,Lang.T("Копировать PID","Copy PID"),pid<=0?null:(Action)(()=>copy(pid.ToString())),
+                Lang.T("В записи нет PID.","This record has no PID."));
+            AddCommand(menu,Lang.T("Копировать путь","Copy path"),path==null?null:(Action)(()=>copy(path)));
+            AddCommand(menu,Lang.T("Показать в папке","Show in folder"),path==null?null:(Action)(()=>{
+                if(!File.Exists(path))throw new FileNotFoundException(Lang.T("Файл больше недоступен.","The file is no longer available."));
+                Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
+                    "/select,\""+path+"\""){UseShellExecute=false});
+            }));
+        }
+        internal static void AddRules(ContextMenuStrip menu,AlertRules rules,string key){
+            if(rules!=null&&key!=null){
+                var alerts=rules.Menu(key);
+                alerts.ForeColor=Style.Ink;
+                alerts.Padding=new Padding(6,4,6,4);
+                alerts.DropDown.Renderer=new ToolStripProfessionalRenderer();
+                menu.Items.Add(alerts);
+            }
+        }
+
+        public static ContextMenuStrip Attach(DataGridView grid,Func<int,Instance> lookup,Action<Instance> graph,AlertRules rules=null,Archive archive=null,Func<BalancePlanner> planner=null,Func<bool> readOnly=null){
+            // A sample can reorder the virtual grid between clicks. Keep the first lifetime.
+            Instance pressed=null;int pressedIndex=-1;
+            grid.CellMouseDown+=(s,e)=>{
+                if(e.Button!=MouseButtons.Left||e.Clicks!=1)return;
+                pressedIndex=e.RowIndex;pressed=e.RowIndex<0?null:lookup(e.RowIndex);
+            };
+            Action<Instance> controls=row=>{
+                if(row==null||row is ProcessGroup||readOnly!=null&&readOnly())return;
+                if(row.Born==0)row=new Instance{Pid=row.Pid,Name=row.Name,First=row.First/1000,Last=row.Last/1000};
+                HandleReview.ShowFor(grid.FindForm(),archive,row,planner==null?null:planner());
+            };
+            grid.CellMouseDoubleClick+=(s,e)=>{
+                if(e.Button!=MouseButtons.Left||e.RowIndex<0)return;
+                var row=pressedIndex==e.RowIndex?pressed:lookup(e.RowIndex);
+                pressed=null;pressedIndex=-1;
+                controls(row);
+            };
+            var menu=CreateMenu(grid);
             // Snapshot the target before opening, since a refresh can reorder virtual rows.
             Action<int,Point> show=(index,location)=>{
                 Instance row=index<0?null:lookup(index);
-                if(row==null)return;
+                if(row==null||row is ProcessGroup)return;
                 while(menu.Items.Count>0)menu.Items[0].Dispose();
                 string path=ImagePath(row);
-                var heading=new ToolStripLabel((row.Name+"   ·   PID "+row.Pid).Replace("&","&&")){ForeColor=Style.Mint,Padding=new Padding(6,5,6,5)};
-                menu.Items.Add(heading);
-                Action<string,Action> add=(label,action)=>{
-                    var item=new ToolStripMenuItem(label){ForeColor=Style.Ink,Padding=new Padding(6,4,6,4),Enabled=action!=null};
-                    if(action==null)item.ToolTipText=Lang.T("Путь недоступен. Процесс закрыт, защищён или известен только по событию.","Path unavailable. The process exited, is protected or has only an event record.");
-                    else item.Click+=(s,e)=>{
-                        try{action();}
-                        catch(Exception ex){
-                            if(!(ex is ExternalException||ex is IOException||ex is UnauthorizedAccessException||ex is InvalidOperationException))throw;
-                            MessageBox.Show(grid,ex.Message,"CPU Watch",MessageBoxButtons.OK,MessageBoxIcon.Information);
-                        }
-                    };
-                    menu.Items.Add(item);
-                };
-                add(Lang.T("Копировать имя","Copy name"),()=>Clipboard.SetText(row.Name));
-                add(Lang.T("Копировать PID","Copy PID"),()=>Clipboard.SetText(row.Pid.ToString()));
-                add(Lang.T("Копировать путь","Copy path"),path==null?null:(Action)(()=>Clipboard.SetText(path)));
-                add(Lang.T("Показать в папке","Show in folder"),path==null?null:(Action)(()=>{
-                    if(!File.Exists(path))throw new FileNotFoundException(Lang.T("Файл больше недоступен.","The file is no longer available."));
-                    Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
-                        "/select,\""+path+"\""){UseShellExecute=false});
-                }));
+                AddIdentity(menu,row.Name,row.Pid,path,Clipboard.SetText);
                 menu.Items.Add(new ToolStripSeparator());
-                add(Lang.T("Открыть график","View graph"),()=>graph(row));
-                add(Lang.T("Проверить с ИИ…","Review with AI…"),()=>{
+                AddCommand(menu,Lang.T("Открыть график","View graph"),()=>graph(row));
+                if((readOnly==null||!readOnly())&&archive!=null&&row.Born>0)AddCommand(menu,Lang.T("Handles и управление…","Handles and controls…"),()=>controls(row));
+                AddCommand(menu,Lang.T("Проверить с ИИ…","Review with AI…"),()=>{
                     string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CpuWatch");
-                    using(var dialog=new ReportWindow(folder,names=>Summary(row,names)))dialog.ShowDialog(grid.FindForm());
+                    ReportWindow.Open(grid.FindForm(),folder,names=>Summary(row,names));
                 });
+                if(readOnly==null||!readOnly())AddRules(menu,rules,AlertRules.Key(row.Name));
                 menu.Show(grid,location);
             };
             grid.MouseUp+=(s,e)=>{

@@ -99,23 +99,21 @@ namespace CpuWatch {
                 var pending=pipe.WaitForConnectionAsync();
                 if(await Task.WhenAny(pending,Task.Delay(10000))!=pending)throw new TimeoutException();
                 await pending;
-                var begin=DateTime.Now;var before=await Task.Run(()=>Sampler.Read());
+                var begin=DateTime.Now;
                 var result=Task.Run(()=>{
                     using(var r=new BinaryReader(pipe)){
                         int lost=r.ReadInt32();if(lost<0)throw new IOException(Lang.T("Ошибка ETW ","ETW error ")+lost);
                         int count=r.ReadInt32();if(count<0||count>32768)throw new InvalidDataException();
-                        var after=Sampler.Read();var measured=new List<Tuple<long,string>>();
+                        var measured=new List<Tuple<long,string>>();
                         for(int i=0;i<count;i++){
                             int pid=r.ReadInt32();long rx=r.ReadInt64(),tx=r.ReadInt64();
-                            var a=before.FirstOrDefault(p=>p.Id==pid);var b=after.FirstOrDefault(p=>p.Id==pid);
-                            var name=a!=null&&b!=null&&a.Key==b.Key?Evidence.Clean(a.Name):Lang.T("имя не подтверждено","name unverified");
-                            measured.Add(Tuple.Create(rx+tx,String.Format("  {0,-28}  {1,7}   ↓ {2,12}   ↑ {3,12}",name.Substring(0,Math.Min(28,name.Length)),pid,Bytes(rx),Bytes(tx))));
+                            measured.Add(Tuple.Create(rx+tx,String.Format("  {0,7}   ↓ {1,12}   ↑ {2,12}",pid,Bytes(rx),Bytes(tx))));
                         }
                         string folder=Folder(root);Directory.CreateDirectory(folder);
                         var report=new StringBuilder();
                         report.AppendLine("  "+begin.ToString("dd.MM.yyyy HH:mm:ss")+Lang.T("    TCP + UDP за 60 с    Потери событий ETW   ","    TCP + UDP over 60 s    Lost ETW events   ")+lost);
                         report.AppendLine(Lang.T("  Локальные соединения тоже учитываются. PID может использоваться повторно.","  Includes local connections. Windows may reuse a PID."));
-                        report.AppendLine(Lang.T("  Приложение                        PID      Получено       Отправлено","  Application                       PID      Received       Sent"));
+                        report.AppendLine(Lang.T("      PID      Получено       Отправлено","      PID      Received       Sent"));
                         foreach(var v in measured.OrderByDescending(x=>x.Item1))report.AppendLine(v.Item2);
                         if(count==0)report.AppendLine(Lang.T("  Нет зафиксированных передач","  No transfers recorded"));
                         File.WriteAllText(Path.Combine(folder,"traffic-"+begin.ToString("yyyyMMdd-HHmmss")+".txt"),report.ToString(),Encoding.UTF8);
@@ -129,6 +127,6 @@ namespace CpuWatch {
                 await result;
             }
         }
-        static string Bytes(long v){return v>=1048576?(v/1048576.0).ToString("0.00")+Lang.T(" МБ"," MB"):v>=1024?(v/1024.0).ToString("0.0")+Lang.T(" КБ"," KB"):v+Lang.T(" Б"," B");}
+        static string Bytes(long v){return v>=1048576?(v/1048576.0).ToString("0.00")+" MB":v>=1024?(v/1024.0).ToString("0.0")+" KB":v+" B";}
     }
 }

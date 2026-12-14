@@ -23,6 +23,12 @@ namespace CpuWatch {
             };
             return label;
         }
+        public static void SetAlert(Button alerts,bool pending){
+            alerts.Text=pending?Lang.T("! Аномалии","! Anomalies"):Lang.T("Аномалии","Anomalies");
+            alerts.BackColor=pending?Style.Warn:Style.Line;
+            alerts.ForeColor=pending?Style.Bg:Style.Mint;
+            alerts.FlatAppearance.MouseOverBackColor=pending?ControlPaint.Light(Style.Warn):Color.FromArgb(58,88,112);
+        }
         public static readonly Color ButtonEdge=Color.FromArgb(66,94,116);
         public static Button Button(string text,Action click,bool focus=false){
             var b=new Button{Text=text,FlatStyle=FlatStyle.Flat,BackColor=focus?Style.Mint:Style.Line,ForeColor=focus?Style.Bg:Style.Ink,Cursor=Cursors.Hand,UseMnemonic=false};
@@ -65,9 +71,16 @@ namespace CpuWatch {
         readonly CheckBox names;
         readonly JavaScriptSerializer json=new JavaScriptSerializer();
         HttpWebRequest current;
-        public ReportWindow(string dir,Func<bool,string> build){
+        internal static void Open(Form owner,string folder,Func<bool,string> build){
+            var host=WorkspaceView.Find(owner);
+            var view=new ReportWindow(folder,build,host==null?null:Lang.T("← Назад","← Back"));
+            if(host!=null)host.ShowDetail(view);
+            else using(view)view.ShowDialog(owner);
+        }
+        public ReportWindow(string dir,Func<bool,string> build,string backText=null){
             folder=dir;create=build;Ui.Setup(this,Lang.T("CPU Watch · Диагностический отчёт","CPU Watch · Diagnostic report"),914,672);
-            Ui.Place(this,Ui.Label(Lang.T("Проверка отчёта","Review report"),17,Style.Mint,true),18,10,373,40);
+            if(backText!=null)Ui.Place(this,Ui.Button(backText,Close),20,12,172,36).Name="reportBack";
+            Ui.Place(this,Ui.Label(Lang.T("Проверка отчёта","Review report"),17,Style.Mint,true),backText==null?18:206,10,360,40);
             names=Ui.Place(this,new CheckBox{Text=Lang.T("Включить имена программ и служб","Include app and service names"),ForeColor=Style.Ink},575,14,326,32);
             report=Ui.Place(this,new TextBox{Text=build(false),ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,BackColor=Style.Panel,ForeColor=Style.Ink,BorderStyle=BorderStyle.None,Font=new Font("Consolas",10)},20,60,874,366);
             names.CheckedChanged+=(s,e)=>{report.Text=create(names.Checked);status.Text=Lang.T("Предпросмотр обновлён. Отправки не было.","Preview updated. Nothing sent.");};
@@ -84,8 +97,8 @@ namespace CpuWatch {
             ask.Enabled=false;
             status=Ui.Place(this,Ui.Label(Lang.T("В отчёте по умолчанию скрыты имена. Пути, адреса, исходные логи и дампы не включаются.","Names are hidden by default. Paths, addresses, raw logs and dumps are excluded."),10,Style.Muted),20,564,870,47);
             Ui.Place(this,Ui.Button(Lang.T("Открыть каталог","Open folder"),OpenFolder),20,619,178,35);
-            Ui.Place(this,Ui.Button(Lang.T("Закрыть","Close"),Close),742,619,152,35);
-            FormClosing+=(s,e)=>{if(current!=null)current.Abort();};
+            Ui.Place(this,Ui.Button(backText??Lang.T("Закрыть","Close"),Close),722,619,172,35);
+            Disposed+=(s,e)=>{if(current!=null)current.Abort();};
             ResumeLayout(true);
             Flex.Window(this,914,672,false);
             if(StartPosition!=FormStartPosition.Manual)WindowMemory.Remember(this,"report");
@@ -151,6 +164,22 @@ namespace CpuWatch {
             WindowMemory.Remember(window,"response");
             return window;
         }
+        internal void ShowResponse(string answer){
+            if(TopLevel){using(var window=Response(answer))window.ShowDialog(this);return;}
+            var panel=new Panel{Dock=DockStyle.Fill,BackColor=Style.Bg,Padding=new Padding(18)};
+            var text=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,
+                BackColor=Style.Panel,ForeColor=Style.Ink,BorderStyle=BorderStyle.None,Font=report.Font,Text=answer,Dock=DockStyle.Fill};
+            var title=Ui.Label(Lang.T("Ответ Ollama · сверьте с замерами","Ollama response · check against samples"),14,Style.Mint,true);
+            title.Height=52;title.Dock=DockStyle.Top;
+            var back=Ui.Button(Lang.T("← К отчёту","← Back to report"),()=>{panel.Dispose();report.Focus();});
+            back.Dock=DockStyle.Bottom;back.Height=42;
+            panel.Controls.Add(text);panel.Controls.Add(title);panel.Controls.Add(back);
+            panel.Name="answer";Controls.Add(panel);panel.BringToFront();text.Focus();
+        }
+        internal bool BackToReport(){
+            var answer=Controls["answer"];if(answer==null)return false;
+            answer.Dispose();report.Focus();return true;
+        }
         async void Analyze(){
             if(current!=null||models.SelectedIndex<0)return;
             ask.Enabled=names.Enabled=models.Enabled=false;
@@ -161,7 +190,7 @@ namespace CpuWatch {
                 if(IsDisposed)return;
                 var answer=Convert.ToString(result["response"]);if(String.IsNullOrWhiteSpace(answer))throw new InvalidDataException();
                 status.Text=Lang.T("Ответ модели — гипотеза. Проверьте выводы по измерениям.","Model output is a hypothesis. Verify conclusions against the measurements.");
-                using(var window=Response(answer))window.ShowDialog(this);
+                ShowResponse(answer);
             }catch(Exception){if(!IsDisposed)status.Text=Lang.T("Не удалось получить ответ Ollama. Проверьте модель и доступную память.","No response from Ollama. Check the model and available memory.");}
             finally{if(!IsDisposed)ask.Enabled=names.Enabled=models.Enabled=true;}
         }

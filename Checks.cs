@@ -13,18 +13,126 @@ namespace CpuWatch{
         return detector.Sample(list);
     }
     static void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
+    static void SmartRestartChecks(){
+        var razer=Enumerable.Range(0,721).Select(i=>new Dot(i*10,67414+(13208L*i)/360)).ToList();
+        Func<IEnumerable<Dot>,long,bool> confirm=(points,end)=>SmartRestart.Confirmed(new HandleTrend(points.ToList()),end,8000);
+        Check(confirm(razer,7200),"Razer-shaped rise qualifies after two hours");
+        Check(!confirm(razer.Take(361),3600),"one hour alone cannot qualify");
+        Check(!confirm(razer.Where(d=>d.Time<3500||d.Time>3600),7200),"a resumed session starts a new observation window");
+        Check(!confirm(razer.Select(d=>new Dot(d.Time,67414+(d.Time/10)%180*125)),7200),"periodic cleanup cannot qualify");
+        Check(!confirm(razer.Select(d=>new Dot(d.Time,d.Time<3600?67414:98000)),7200),"one large jump cannot qualify");
+        Check(!confirm(razer.Select(d=>new Dot(d.Time,67414+Math.Min(6300,d.Time)*4)),7200),"a flat idle tail cannot qualify");
+        Check(!confirm(razer,7210),"stale sample cannot qualify");
+    }
+    static void CriticalChecks(){
+        var dir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"CpuWatch-quiet-"+Guid.NewGuid().ToString("N"));
+        var rules=new AlertRules(dir);
+        var ordinary=new Signal{Type="Нагрузка",Subject="Example",Pid=73};
+        var crash=new Signal{Type="Падения",Subject="Example",Pid=73};
+        Check(rules.WindowsMode==AlertRules.Quiet&&!rules.Popup(ordinary,()=>0)&&!rules.Popup(crash,()=>0)&&rules.Enabled(crash),"normal alerts stay in app by default");
+        var events=new List<Signal>();
+        var monitor=new CriticalAlerts(rules,null,24,events.Add);
+        var f=new Frame{T=100000};
+        var writes=new Dictionary<int,DiskWrites>();
+        for(int pid=10;pid<=20;pid++){
+            var row=new Entry{Pid=pid,Name="Test"+pid,Born=pid+1};
+            f.Rows.Add(row);writes[pid]=new DiskWrites{Born=row.Born};
+        }
+        rules.Set(AlertRules.Key("Test19"),0);
+        rules.Set(AlertRules.Key("Test20"),AlertRules.Game);
+        int reads=0;
+        for(int i=0;i<=900;i++){
+            f.T=100000+10*i;
+            var next=new Dictionary<int,DiskWrites>();
+            foreach(var row in f.Rows){
+                int id=row.Pid;
+                var data=writes[id];
+                if(id==10)row.V[0]=i%60==1?0:408;
+                if(id==11)data.Bytes+=11*1024*1024;
+                if(id==12){data.Operations+=550;data.Bytes+=550*512;}
+                if(id==13)row.V[5]=99999999;
+                if(id==14)row.V[6]=99999999;
+                if(id==15&&i==200)data.Bytes+=1L<<37;
+                if(id==16){row.V[0]=415;data.Operations+=600;}
+                if(id==17){row.V[0]=415;data.Operations+=600;if(i==400)row.Born=data.Born=12345;}
+                if(id==18)row.V[0]=i%2==0?10000:0;
+                if(id>=19){row.V[0]=415;data.Operations+=600;}
+                next[id]=data;
+            }
+            writes=next;monitor.Observe(f,16,()=>{reads++;return writes;});
+            if(i<720&&events.Count!=0)throw new Exception("premature critical warning");
+        }
+        Check(reads==151&&events.Count==3,"one disk snapshot per minute, no repeats");
+        Check(events.Single(x=>x.Metric==0).Pid==10&&events.All(x=>rules.Popup(x,()=>16)),"98% of one core with brief dips triggers quiet mode");
+        Check(events.Where(x=>x.Metric==6).Select(x=>x.Pid).SequenceEqual(new[]{11,12}),"disk bytes and small writes, exclude reads, generic IO, spikes, foreground, PID reuse, muted apps and games");
+        var disk=events.First(x=>x.Metric==6);
+        Check(new Incident(new[]{disk}).Summary.Description.Contains("диск"),"disk signal has a disk-specific explanation");
+        rules.Configure("n:mode8",1);
+        Check(!rules.Popup(disk,()=>0)&&rules.Enabled(disk),"disk in-app only");
+        rules.Configure("n:mode8",2);
+        rules.Configure("n:windows",0);
+        Check(!new AlertRules(dir).Popup(disk,()=>0),"explicit global off blocks critical exceptions");
+        rules.Configure("n:windows",1);
+        Check(new AlertRules(dir).Popup(crash,()=>0),"opt-in restores normal alerts");
+        rules.Configure("n:windows",2);
+        events.Clear();
+        const long GiB=1024L*1024;
+        var pressure=new Frame{T=120000,TotalKiB=32*GiB,FreeKiB=6*GiB};
+        var large=new Entry{Pid=79,Born=900,Name="MemoryTest",CommitKiB=9*GiB};
+        pressure.Rows.Add(large);
+        monitor.Observe(pressure,0,()=>null);
+        large.CommitKiB+=3*GiB;
+        for(int n=0;n<9;n++){pressure.T+=10;monitor.Observe(pressure,0,()=>null);}
+        Check(events.Count==0,"no RAM emergency with ample available memory");
+        pressure.FreeKiB=GiB;
+        for(int n=0;n<6;n++){pressure.T+=10;monitor.Observe(pressure,0,()=>null);}
+        Check(events.Count==0,"brief RAM pressure suppressed");
+        for(int n=0;n<8;n++){pressure.T+=10;monitor.Observe(pressure,0,()=>null);}
+        Check(events.Count==1&&events[0].Metric==8&&rules.Popup(events[0],()=>0),"rapid private commit growth and low RAM escalate once");
+        rules.Configure("n:mode2",1);
+        Check(!rules.Popup(events[0],()=>0),"RAM respects app-only preference");
+        rules.Configure("n:mode2",2);events.Clear();
+        var archive=new Archive(dir);
+        monitor=new CriticalAlerts(rules,archive,24,events.Add);
+        long start=Frame.Unix(DateTime.Now)-7200;
+        var h=new Entry{Pid=570,Born=Frame.Epoch.AddSeconds(start-60).ToFileTimeUtc(),Name="Leak"};
+        var sample=new Frame();sample.Rows.Add(h);
+        rules.Configure("n:smart-restart",0);
+        for(int i=0;i<=720;i++){
+            sample.T=start+10*i;h.V[9]=67414+13208L*i/360;
+            archive.Save(sample);
+        }
+        monitor.Observe(sample,0,()=>null);
+        Check(events.Count==1&&events[0].Metric==9&&rules.Popup(events[0],()=>0),"slow Razer pattern escalates from archive even with restart disabled");
+        monitor.Observe(sample,0,()=>null);
+        Check(events.Count==1,"Handles cooldown");
+        using(var self=System.Diagnostics.Process.GetCurrentProcess()){
+            var real=DiskWrites.Read();
+            if(real!=null&&real.ContainsKey(self.Id)){
+                Check(real[self.Id].Born==self.StartTime.ToFileTimeUtc(),"native disk sample matches process lifetime");
+                using(var stream=new System.IO.FileStream(System.IO.Path.Combine(dir,"probe.tmp"),System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None,4096,System.IO.FileOptions.WriteThrough|System.IO.FileOptions.DeleteOnClose)){
+                    var bytes=new byte[1024*1024];new Random(5).NextBytes(bytes);
+                    stream.Write(bytes,0,bytes.Length);stream.Flush(true);
+                    var after=DiskWrites.Read()[self.Id];
+                    Console.WriteLine("Disk probe bytes {0} ops {1}",after.Bytes-real[self.Id].Bytes,after.Operations-real[self.Id].Operations);
+                }
+            }else Console.WriteLine("Disk counters not available");
+        }
+    }
     public static int Main(){
         try{
+        SmartRestartChecks();
+        CriticalChecks();
         Tick(0);
-        for(int i=0;i<29;i++)if(Tick(1).Alerts.Count>0)throw new Exception("early");
-        var s=Tick(1);Check(s.Alerts.Count==1 && s.Rows[0].Seconds==300 && Math.Abs(s.Total-8.3333)<.001,"one core sustained, 24 logical CPUs");
+        for(int i=0;i<359;i++)if(Tick(1).Alerts.Count>0)throw new Exception("early");
+        var s=Tick(1);Check(s.Alerts.Count==1 && s.Rows[0].Seconds==3600 && Math.Abs(s.Total-8.3333)<.001,"one core sustained, 24 logical CPUs");
         Check(Tick(1).Alerts.Count==0,"no duplicate");
         Check(Tick(.1).Recovered.Count==1,"recovery");
         for(int i=0;i<40;i++)if(Tick(i%2==0?3:.1).Alerts.Count>0)throw new Exception("spike");
         Check(Tick(.85).Rows[0].Seconds==10,"short peaks and exact threshold");
         Check(Tick(1,10,2).Rows.Count==0,"same PID new start");
         Check(Tick(1,1800,2).Alerts.Count==0,"sleep");
-        for(int i=0;i<30;i++)s=Tick(2,10,2);
+        for(int i=0;i<360;i++)s=Tick(2,10,2);
         Check(s.Alerts.Count==1&&Tick(0,10,2,false).Recovered.Count==1,"multiple cores and process exit");
         detector.Reset();
         var a=Sampler.Read();detector.Sample(a);Thread.Sleep(2000);var b=Sampler.Read();s=detector.Sample(b);

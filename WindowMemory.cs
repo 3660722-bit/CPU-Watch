@@ -32,6 +32,20 @@ namespace CpuWatch {
             try{Directory.CreateDirectory(root);File.WriteAllText(Path.Combine(root,"view.txt"),full?"full":"compact");}catch(IOException){}catch(UnauthorizedAccessException){}
         }
         string FileFor(string name){return Path.Combine(root,"size-"+name+".txt");}
+        internal static bool Reachable(Rectangle bounds,Rectangle work){
+            var title=new Rectangle(bounds.Left,bounds.Top,bounds.Width,SystemInformation.CaptionHeight+SystemInformation.FrameBorderSize.Height);
+            var visible=Rectangle.Intersect(title,work);
+            return visible.Width>=Math.Min(100,title.Width)&&visible.Height>=title.Height/2;
+        }
+        internal static void EnsureVisible(Form form){
+            if(form.WindowState!=FormWindowState.Normal)return;
+            var bounds=form.Bounds;
+            foreach(var monitor in Screen.AllScreens)
+                if(Reachable(bounds,monitor.WorkingArea))return;
+            var work=Screen.PrimaryScreen.WorkingArea;
+            int w=Math.Min(bounds.Width,work.Width),h=Math.Min(bounds.Height,work.Height);
+            form.Bounds=new Rectangle(work.Left+(work.Width-w)/2,work.Top+(work.Height-h)/2,w,h);
+        }
         public void Save(Form form,string name,float dpi){
             if(form.IsDisposed||form.WindowState==FormWindowState.Minimized)return;
             bool max=form.WindowState==FormWindowState.Maximized;
@@ -63,7 +77,7 @@ namespace CpuWatch {
             float dpi;using(var g=form.CreateGraphics())dpi=g.DpiX/96f;
             state.Restore(form,id,form.Size,dpi,false);
             form.ResizeEnd+=(s,e)=>state.Save(form,id,dpi);
-            form.FormClosing+=(s,e)=>state.Save(form,id,dpi);
+            form.FormClosing+=(s,e)=>{if(form.TopLevel)state.Save(form,id,dpi);};
         }
     }
 }

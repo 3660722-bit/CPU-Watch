@@ -11,21 +11,21 @@ namespace CpuWatch {
         static void Verify(bool t,string message){if(!t)throw new Exception(message);Console.WriteLine("PASS "+message);}
         static void CheckBounds(DataGridView grid){
             var a=grid.AccessibilityObject;
-            int total=grid.RowCount;
+            int total=grid.RowCount,columns=grid.Columns.GetColumnCount(DataGridViewElementStates.Visible);
             var timer=System.Diagnostics.Stopwatch.StartNew();
             int visible=0;
             for(int r=0;r<total;r++){
                 var row=a.GetChild(r+1);
                 if(row==null)throw new Exception("missing accessible row "+r);
-                for(int i=0;i<grid.ColumnCount;i++){
+                for(int i=0;i<columns;i++){
                     var cell=row.GetChild(i);
                     if(cell==null)throw new Exception("missing accessible cell");
                     if(!cell.Bounds.IsEmpty)visible++;
                 }
             }
             timer.Stop();
-            Console.WriteLine("Bounds for {0} rows x {1} columns: {2} ms, {3} visible",total,grid.ColumnCount,timer.ElapsedMilliseconds,visible);
-            Verify(visible>0&&visible<total*grid.ColumnCount&&timer.ElapsedMilliseconds<1500,"bounded full accessibility sweep");
+            Console.WriteLine("Bounds for {0} rows x {1} columns: {2} ms, {3} visible",total,columns,timer.ElapsedMilliseconds,visible);
+            Verify(visible>0&&visible<total*columns&&timer.ElapsedMilliseconds<1500,"bounded full accessibility sweep");
             Verify(a.GetChild(1).GetChildCount()>0&&a.GetChild(total).GetChildCount()==0,"enumerate only visible cells");
             var first=grid[0,0].AccessibilityObject;
             var last=grid[0,total-1].AccessibilityObject;
@@ -57,7 +57,7 @@ namespace CpuWatch {
                 form.ClientSize=d.Size;form.Controls.Add(d);
                 form.Shown+=async (a,b)=>{
                     try{
-                        d.UpdateFrame(f,snap,"Замер каждые 10 с   ·   30 дней на этом ПК   ·   Порог 0,85 ядра за 5 мин","");
+                        d.UpdateFrame(f,snap,"Замер каждые 10 с   ·   30 дней на этом ПК   ·   Порог 0,85 ядра за 60 мин","");
                         await Task.Delay(400);
                         var grid=d.Controls.OfType<DataGridView>().Single();
                         Verify(grid.RowCount==32,"all rows");
@@ -71,6 +71,19 @@ namespace CpuWatch {
                         typeof(DataGridView).GetMethod("OnCellMouseClick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(grid,new object[]{new DataGridViewCellMouseEventArgs(0,0,4,4,new MouseEventArgs(MouseButtons.Left,1,4,4,0))});
                         await Task.Delay(200);
                         Verify(d.Controls.OfType<Label>().Any(l=>l.Text.Contains("TestApplication")),"individual process");
+                        var header=d.Controls.OfType<Button>().Where(x=>x.Top<50&&x.Visible).OrderBy(x=>x.Left).ToArray();
+                        var anomalies=header.Single(x=>x.Text=="Аномалии");
+                        Verify(header.Length==5&&header[0].Text=="Балансировка"&&header[2].Text=="Диагностика"&&header[3]==anomalies&&header[4].Text.Contains("Короткие запуски"),"anomalies between diagnostics and short runs");
+                        foreach(int width in new[]{1000,1560,1222}){
+                            d.Width=width;
+                            Verify(header.Zip(header.Skip(1),(left,right)=>left.Right<=right.Left).All(ok=>ok)&&header.Last().Right<=d.Width,"no header overlap with process selected "+width);
+                        }
+                        bool preview=false;d.Balance=()=>preview=true;header[0].PerformClick();Verify(preview,"balance shortcut");
+                        bool opened=false;d.Diagnose=()=>opened=true;
+                        d.MarkAlert(true);anomalies.PerformClick();
+                        Verify(opened&&anomalies.Text=="! Аномалии"&&anomalies.BackColor==Style.Warn,"pending anomaly opens diagnostics");
+                        d.MarkAlert(false);
+                        Verify(anomalies.Text=="Аномалии"&&anomalies.ForeColor==Style.Mint,"normal anomaly button");
                         Snap(form,Path.Combine(path,"dashboard.png"));
                         d.Controls.OfType<Button>().First(x=>x.Text.StartsWith("GPU")).PerformClick();await Task.Delay(200);
                         Verify(plot.Metric==1,"GPU metric");
@@ -79,12 +92,13 @@ namespace CpuWatch {
                         await Task.Delay(250);Verify(plot.Metric==0,"CPU cell opens CPU graph");
                         typeof(DataGridView).GetMethod("OnCellMouseClick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(grid,new object[]{new DataGridViewCellMouseEventArgs(3,0,4,4,new MouseEventArgs(MouseButtons.Left,1,4,4,0))});
                         await Task.Delay(250);Verify(plot.Metric==1,"GPU cell opens GPU graph");
-                        d.Controls.OfType<Button>().First(x=>x.Text=="Все за период").PerformClick();await Task.Delay(200);
+                        d.Controls.OfType<Button>().First(x=>x.Text=="Статистика").PerformClick();await Task.Delay(200);
                         Verify(grid.RowCount==32,"all observed processes");
                         d.Controls.OfType<TextBox>().Single().Text="3121";
                         Verify(grid.RowCount==1,"PID search");
                         d.Controls.OfType<Button>().First(x=>x.Text=="Вчера").PerformClick();await Task.Delay(200);
                         Verify(grid.RowCount==0,"empty yesterday");
+                        d.SnapshotMode();Verify(!anomalies.Visible,"no inactive anomaly button in archive snapshot");
                     }catch(Exception ex){Console.WriteLine(ex);Environment.ExitCode=1;}finally{form.Close();}
                 };
                 Application.Run(form);

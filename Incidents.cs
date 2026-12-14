@@ -10,24 +10,73 @@ using System.Threading;
 
 namespace CpuWatch {
     sealed class Signal {
-        public long Time,Record,Stop;
+        public long Time,Record,Stop,Born;
+        public string EventImage;
         public List<Dot> Curve;
         public int Id,Pid;
         public string Type,Subject,Source,Note;
-        public bool Recovery;
+        public bool Recovery, Critical;
         public Instance Run;
+        // A counter observation has an exact creation FILETIME. A PID from a log alone is not a lifetime.
+        public Instance MeasuredRun {
+            get{
+                if(Run!=null)return Run;
+                if(Born<=0||Pid<=0||String.IsNullOrEmpty(Subject))return null;
+                string name=Subject.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?Subject.Substring(0,Subject.Length-4):Subject;
+                return new Instance{Name=name,Pid=Pid,Born=Born,First=Time,Last=Stop};
+            }
+        }
         public int Metric;
         public string Clock {get{return Frame.Local(Time).ToString("dd MMM HH:mm:ss");}}
         public bool Crash {get{return Type==Lang.T("Службы","Services")||Type==Lang.T("Падения","Crashes");}}
-        public string Key {get{return Type+"|"+Subject+(Type==Lang.T("Система","System")?"|"+Id:"")+(Run==null?"":"|"+Run.Key+"|"+Metric);}}
+        public string Key {get{return Type+"|"+Subject+(Critical&&Metric==6?"|write":"")+(Type==Lang.T("Система","System")?"|"+Id:"")+(Run==null?"":"|"+Run.Key+"|"+Metric);}}
     }
     sealed class Incident {
         public List<Signal> Items;
         public Signal Latest {get{return Items[0];}}
+        internal const int StartLimit=50;
         public int Burst;
         public long PeakTime;
-        public string Verdict,Advice;
+        // Explanations are only needed for the selected group and its report.
+        IncidentSummary summary;
+        public IncidentSummary Summary {
+            get{return summary??(summary=IncidentSummary.Describe(this,restarts));}
+        }
         public int Priority;
+        public int Factor=1;
+        int basePriority,restarts;
+        int trigger;
+        public string PriorityLabel {
+            get{
+                if(Factor==0)return AlertRules.Label(0);
+                return Lang.T("Приоритет ","Priority ")+Priority+"/5"+(Factor==1?"":" · "+AlertRules.Label(Factor));
+            }
+        }
+        public string PriorityTip(){
+            var s=Latest;
+            string title=s.Subject+" · "+PriorityLabel+Environment.NewLine;
+            if(Factor==0)return title+Lang.T("Правило отключило оповещения. Группа остаётся в истории.","Alerts muted by rule. The group remains in history.");
+            string reason;
+            if(s.Type==Lang.T("Запуски","Starts")){
+                reason=Priority==3?Lang.T("Возможные перезапуски в течение минуты","Possible restarts within a minute")+" — "+restarts+" / "+(3*Factor)
+                    :Lang.T("Пик запусков за 5 минут","Peak starts in 5 minutes")+" — "+Burst+" / "+((trigger>0?trigger:StartLimit)*Factor);
+            }else if(s.Crash){
+                reason=Lang.T("Пик сбоев за 5 минут","Peak failures in 5 minutes")+" — "+Burst+" / "+((trigger>0?trigger:3)*Factor);
+            }else return title+(Priority==0?Lang.T("Ниже заданного порога. ","Below the configured threshold. "):"")+(s.Note??s.Type);
+            return title+reason+Lang.T(" (факт / порог)"," (observed / threshold)");
+        }
+        public void ApplyRule(AlertRules rules){
+            var s=Latest;
+            var kind=AlertRules.Kind(s);
+            Factor=rules.Enabled(s)?rules.Factor(AlertRules.Key(s)):0;
+            Priority=basePriority;
+            if(Factor==0){Priority=-1;return;}
+            trigger=kind.HasValue?rules.Limit(kind.Value):0;
+            if(s.Crash)Priority=Burst>=trigger*Factor?5:Factor==1?3:0;
+            if(s.Type==Lang.T("Запуски","Starts"))
+                Priority=restarts>=3*Factor?3:Burst>=trigger*Factor?2:0;
+            if(s.Curve!=null&&s.Curve.Count>0&&s.Curve.Last().Value-s.Curve[0].Value<rules.GrowthLimit(s.Metric)*Factor)Priority=0;
+        }
         public static int Repeats(IEnumerable<Signal> events){
             long last=0;int count=0;
             foreach(var item in events.OrderBy(e=>e.Time)){
@@ -44,33 +93,15 @@ namespace CpuWatch {
                 if(i-j+1>Burst){Burst=i-j+1;PeakTime=Items[j].Time;}
             }
             var e=Latest;
-            if(e.Crash){
-                Priority=Burst>=3?5:3;
-                Verdict=(Burst>=3?Lang.T("Повторяющиеся сбои","Recurring failures"):Lang.T("Аварийные завершения","Unexpected exits"))+" · "+Items.Count.ToString("N0",CultureInfo.CurrentCulture)+Lang.T(" за период. Максимум за 5 минут — "," in range. Peak in 5 minutes — ")+Burst+".";
-                if(e.Type==Lang.T("Службы","Services")){
-                    int plans=Items.Count(x=>x.Recovery);
-                    Verdict+=Lang.T(" Назначено перезапусков — "," Scheduled restarts — ")+plans.ToString("N0",CultureInfo.CurrentCulture)+".";
-                    Advice=Lang.T("Сверьте код ошибки и версию службы с событиями рядом. Назначение перезапуска не подтверждает, что служба запустилась.","Compare the error code and service version with nearby events. A scheduled restart does not prove the service started.");
-                }else Advice=Lang.T("Сопоставьте повторяющийся модуль и код исключения с обновлениями программы. Модуль в отчёте не обязательно причина сбоя.","Check whether the same module and exception code recur after an update. The reported module may be unrelated to the cause.");
-            }else if(e.Type==Lang.T("Рост ресурсов","Resource growth")){
-                Priority=4;Verdict=e.Note;Advice=Lang.T("Проверьте, спадает ли значение в простое. Устойчивый рост в одном запуске — повод проверить утечку, но не доказательство.","Check whether usage drops at idle. Steady growth during a single run warrants checking for leaks. It does not prove a leak.");
-            }else if(e.Type==Lang.T("Запуски","Starts")){
-                int repeats=Repeats(Items);
-                Priority=repeats>=3?3:Burst>=5?2:0;Verdict=Lang.T("Запусков — ","Starts — ")+Items.Count+Lang.T(". За 5 минут — до ",". Peak in 5 minutes — ")+Burst+Lang.T(". Возможных перезапусков в течение минуты — ",". Possible restarts within a minute — ")+repeats+".";
-                Advice=Lang.T("У браузеров и других многопроцессных программ может быть много штатных запусков. Проверьте завершения и аварии рядом.","Browsers and other multi-process apps may start many processes normally. Check for nearby exits and crashes.");
-            }else if(e.Type==Lang.T("Нагрузка","Load")){
-                Priority=2;Verdict=Lang.T("CPU Watch зафиксировал длительную нагрузку. Эпизодов — ","CPU Watch recorded sustained load. Episodes — ")+Items.Count+".";
-                Advice=Lang.T("Проверьте соседние замеры и фоновые задачи.","Check nearby samples and background tasks.");
-            }else if(e.Type==Lang.T("Отчёты WER","WER reports")){
-                Priority=1;Verdict=Lang.T("Отчётов Windows — ","Windows reports — ")+Items.Count+Lang.T(". Они не суммируются с падениями.",". Counted separately from crashes.");
-                Advice=Lang.T("Сравните тип отчёта и время с зависаниями и аварийными завершениями.","Compare report types and times with hangs and unexpected exits.");
-            }else if(e.Type==Lang.T("Зависания","Hangs")||e.Type==Lang.T("Система","System")){
-                Priority=e.Id==7?4:3;Verdict=e.Note+" · "+Items.Count+Lang.T(" за период."," in range.");
-                Advice=e.Id==7?Lang.T("Номер диска в журнале относится к моменту события и может измениться при переподключении. Сначала определите носитель.","Disk numbers can change after reconnecting. Identify which drive had this number at the time of the event."):Lang.T("Сверьте отметку времени с графиком и соседними событиями. Журнал может получить запись позже самого сбоя.","Compare the timestamp with the graph and nearby events. Log entries can appear after the failure.");
-            }else{
-                Priority=e.Type==Lang.T("Метки","Markers")?4:1;Verdict=e.Note;
-                Advice=Lang.T("Проверьте нагрузку до и после отметки. Совпадение по времени не устанавливает причину.","Compare load before and after the marker. Timing alone does not establish cause.");
-            }
+            if(e.Crash)Priority=Burst>=3?5:3;
+            else if(e.Type==Lang.T("Рост ресурсов","Resource growth"))Priority=4;
+            else if(e.Type==Lang.T("Запуски","Starts")){
+                restarts=Repeats(Items);
+                Priority=restarts>=3?3:Burst>=StartLimit?2:0;
+            }else if(e.Type==Lang.T("Нагрузка","Load"))Priority=2;
+            else if(e.Type==Lang.T("Зависания","Hangs")||e.Type==Lang.T("Система","System"))Priority=e.Id==7?4:3;
+            else Priority=1;
+            basePriority=Priority;
         }
     }
     sealed class Evidence {
@@ -90,7 +121,15 @@ namespace CpuWatch {
         static int AsPid(object raw){
             if(raw==null)return 0;
             string s=raw.ToString();int v;
-            return s.StartsWith("0x")?Int32.TryParse(s.Substring(2),NumberStyles.HexNumber,CultureInfo.InvariantCulture,out v)?v:0:Int32.TryParse(s,out v)?v:0;
+            return s.StartsWith("0x",StringComparison.OrdinalIgnoreCase)?Int32.TryParse(s.Substring(2),NumberStyles.HexNumber,CultureInfo.InvariantCulture,out v)?v:0:Int32.TryParse(s,out v)?v:0;
+        }
+        static long ProcessStart(string value,long eventTime){
+            long stamp;
+            bool parsed=value.StartsWith("0x",StringComparison.OrdinalIgnoreCase)?
+                Int64.TryParse(value.Substring(2),NumberStyles.HexNumber,CultureInfo.InvariantCulture,out stamp):
+                Int64.TryParse(value,NumberStyles.Integer,CultureInfo.InvariantCulture,out stamp);
+            const long epoch=116444736000000000L;
+            return parsed&&stamp>=epoch&&(stamp-epoch)/10000000<=eventTime?stamp:0;
         }
         public static Signal Parse(int id,string provider,IList<EventProperty> fields,long t,long record){
             var e=new Signal{Id=id,Time=t,Source=provider,Record=record,Subject=Clean(Field(fields,0))};
@@ -101,9 +140,12 @@ namespace CpuWatch {
             }else if(id==1000&&provider=="Application Error"){
                 e.Type=Lang.T("Падения","Crashes");e.Note=Lang.T("Модуль ","Module ")+Clean(Field(fields,3))+Lang.T(" · код "," · code ")+Clean(Field(fields,6));
                 if(fields.Count>8)e.Pid=AsPid(fields[8].Value);
+                e.EventImage=Field(fields,10);
             }else if(id==1002&&provider=="Application Hang"){
                 e.Type=Lang.T("Зависания","Hangs");e.Note=Lang.T("Приложение перестало отвечать","App stopped responding");
                 if(fields.Count>2)e.Pid=AsPid(fields[2].Value);
+                if(e.Pid>0)e.Born=ProcessStart(Field(fields,3),t);
+                e.EventImage=Field(fields,5);
             }else if(id==1001&&provider=="Windows Error Reporting"){
                 e.Type=Lang.T("Отчёты WER","WER reports");string kind=Clean(Field(fields,2));
                 e.Subject=Clean(Field(fields,5));if(e.Subject==Lang.T("Неизвестно","Unknown")||!e.Subject.Any(Char.IsLetter))e.Subject=kind;
@@ -125,7 +167,8 @@ namespace CpuWatch {
         }
         void ReadChannel(string channel,string clause,CancellationToken token){
             string date=Frame.Epoch.AddSeconds(From).ToString("yyyy-MM-ddTHH:mm:ss.000Z",CultureInfo.InvariantCulture);
-            var q=new EventLogQuery(channel,PathType.LogName,"*[System[TimeCreated[@SystemTime >= '"+date+"'] and ("+clause+")]]"){ReverseDirection=true};
+            var end=Frame.Epoch.AddSeconds(To+1).ToString("yyyy-MM-ddTHH:mm:ss.000Z",CultureInfo.InvariantCulture);
+            var q=new EventLogQuery(channel,PathType.LogName,"*[System[TimeCreated[@SystemTime >= '"+date+"' and @SystemTime < '"+end+"'] and ("+clause+")]]"){ReverseDirection=true};
             try{
                 using(var reader=new EventLogReader(q)){
                     reader.BatchSize=128;int count=0;
@@ -155,44 +198,50 @@ namespace CpuWatch {
                         DateTime dt;
                         if(line.Length<20||!DateTime.TryParseExact(line.Substring(0,19),"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal,out dt))continue;
                         long t=Frame.Unix(dt);if(t<From||t>To)continue;
-                        var match=Regex.Match(line,@"(?:Длительная нагрузка|Sustained load) · (.*?)  PID (\d+)");
+                        var match=Regex.Match(line,@"(?:Длительная нагрузка|Sustained load|Carga sostenida) · (.*?)  PID (\d+)");
                         int pid;
-                        if(match.Success&&Int32.TryParse(match.Groups[2].Value,out pid))All.Add(new Signal{Time=t,Pid=pid,Source="CPU Watch",Type=Lang.T("Нагрузка","Load"),Subject=Clean(match.Groups[1].Value),Note=Lang.T("Порог CPU превышен 5 минут","CPU threshold exceeded for 5 minutes")});
+                        if(match.Success&&Int32.TryParse(match.Groups[2].Value,out pid))All.Add(new Signal{Time=t,Pid=pid,Source="CPU Watch",Type=Lang.T("Нагрузка","Load"),Subject=Clean(match.Groups[1].Value),Note=Lang.T("Длительная нагрузка CPU","Sustained CPU load")});
                         if(line.Contains("   [WATCH] "))All.Add(new Signal{Time=t,Source="CPU Watch",Type=Lang.T("Предупреждения","Warnings"),Subject=Clean(line.Substring(line.IndexOf("[WATCH] ")+8).Split('·')[0]),Note=line.Substring(line.IndexOf("[WATCH] ")+8)});
-                        if(line.Contains("   [MARK]"))All.Add(new Signal{Time=t,Source="CPU Watch",Type=Lang.T("Метки","Markers"),Subject=Lang.T("Был фриз","Mark freeze"),Note=Lang.T("Ручная отметка зависания","Manual freeze marker")});
                     }
                 }
             }
         }
-        public static Signal Growth(Instance p,int metric,List<Dot> series){
+        public static long GrowthLimit(int metric){return AlertRules.Limits[(int)AlertRules.GrowthKind(metric)][0]*(metric==9?1L:1024L);}
+        public static Signal Growth(Instance p,int metric,List<Dot> series,int factor=1,long limit=0){
             // Examine the contiguous tail only. Never join samples across sleep or PID reuse.
             int start=0;
             for(int i=0;i<series.Count;i++)if(series[i].Value<0)start=i+1;else if(i>0&&series[i].Time-series[i-1].Time>25)start=i;
             if(series.Count-start<12)return null;
             var a=series[start];var b=series.Last();
             long delta=b.Value-a.Value;
-            if(b.Time-a.Time<110||delta<(metric==9?200:131072))return null;
+            if(b.Time-a.Time<110||factor==0||delta<(limit>0?limit:GrowthLimit(metric))*factor)return null;
             int up=0,down=0;
             for(int i=start+1;i<series.Count;i++){if(series[i].Value>series[i-1].Value)up++;if(series[i].Value<series[i-1].Value)down++;}
-            if(up<6||down>up/3)return null;
+            if(up<6)return null;
+            if(metric==9){
+                if(!new HandleTrend(series).Growing)return null;
+            }else if(down>up/3)return null;
             return new Signal{Curve=series.Skip(start).ToList(),Subject=p.Name,Source="CPU Watch",Time=b.Time,Pid=p.Pid,Run=p,Metric=metric,Type=Lang.T("Рост ресурсов","Resource growth"),
                 Note=Style.Titles[metric]+"   "+Style.Format(a.Value,metric)+" → "+Style.Format(b.Value,metric)+"   (+"+Style.Format(delta,metric)+Lang.T(") за ",") over ")+(b.Time-a.Time)/60+Lang.T(" мин "," min ")+(b.Time-a.Time)%60+Lang.T(" с"," s")};
         }
-        void Scan(Archive archive,CancellationToken token){
+        void Scan(Archive archive,CancellationToken token,AlertRules rules){
             if(archive==null){Warnings.Add(Lang.T("Нет доступа к истории","History access denied"));return;}
-            var captured=archive.Events(From,To).Where(p=>p.First>0).ToLookup(p=>p.Pid);
+            var captured=archive.Events(From,To).Where(p=>p.First>0).ToList();
             var runs=archive.List(From,To);
+            var matches=RunMatch.Link(captured,runs);
+            var observed=new HashSet<string>(matches.Values.Select(p=>p.Key));
             var lastTick=archive.Plot(Math.Max(From,To-300),To,0,null).LastOrDefault().Time;
             foreach(var p in runs){
                 if(p.Born<116444736000000000L)continue;
                 long started=(p.Born-116444736000000000L)/10000000;
-                if(started<From||started>To||captured[p.Pid].Any(x=>Math.Abs(x.First/1000-started)<=2))continue;
-                All.Add(new Signal{Subject=Clean(p.Name)+".exe",Time=started,Pid=p.Pid,Source="CPU Watch",Type=Lang.T("Запуски","Starts"),
+                if(started<From||started>To||observed.Contains(p.Key))continue;
+                All.Add(new Signal{Subject=Clean(p.Name)+".exe",Time=started,Pid=p.Pid,Born=p.Born,Source="CPU Watch",Type=Lang.T("Запуски","Starts"),
                     Stop=p.Last<lastTick-5?p.Last:0,
-                    Note=Lang.T("По счётчикам · последний замер ","Counters · last sample ")+Frame.Local(p.Last).ToString("dd MMM HH:mm:ss")});
+                    Note=Lang.T("Последний замер этого экземпляра ","Instance last sampled ")+Frame.Local(p.Last).ToString("dd MMM HH:mm:ss")});
             }
-            foreach(var p in captured.SelectMany(g=>g)){
-                All.Add(new Signal{Subject=Clean(p.Name),Time=p.First/1000,Stop=p.Last/1000,Pid=p.Pid,Source="ProcessStartTrace",Type=Lang.T("Запуски","Starts"),
+            foreach(var p in captured){
+                Instance observedRun;matches.TryGetValue(p,out observedRun);
+                All.Add(new Signal{Subject=Clean(p.Name),Time=p.First/1000,Stop=p.Last/1000,Pid=p.Pid,Born=observedRun==null?0:observedRun.Born,Source="ProcessStartTrace",Type=Lang.T("Запуски","Starts"),
                     Note=p.Last>=p.First?Lang.T("Время жизни ","Lifetime ")+((p.Last-p.First)/1000.0).ToString("0.###")+Lang.T(" с"," s"):Lang.T("Запуск · завершение не записано","Start · no recorded exit")});
             }
             long left=Math.Max(From,To-3600);
@@ -202,13 +251,24 @@ namespace CpuWatch {
             var last=archive.At(samples.Last().Time);
             if(first==null||last==null)return;
             var baseline=first.Rows.GroupBy(p=>p.Key).ToDictionary(g=>g.Key,g=>g.First());
+            // A new process may already have a sustained rise before the next hourly boundary.
+            var origin=baseline;
+            long handles=rules.GrowthLimit(9),ram=rules.GrowthLimit(8),vram=rules.GrowthLimit(3);
+            foreach(int minutes in new[]{40,20,10,5,2}){
+                token.ThrowIfCancellationRequested();
+                var newer=samples.LastOrDefault(x=>x.Time<=last.T-minutes*60);
+                if(newer.Time<=first.T||!last.Rows.Any(p=>!origin.ContainsKey(p.Key)&&(p.V[9]>=handles||p.V[8]>=ram||p.V[3]>=vram)))continue;
+                var shortFrame=archive.At(newer.Time);
+                if(shortFrame!=null)foreach(var entry in shortFrame.Rows)if(!origin.ContainsKey(entry.Key))origin[entry.Key]=entry;
+            }
             foreach(int m in new[]{9,8,3}){
-                var candidates=last.Rows.Where(p=>baseline.ContainsKey(p.Key)&&baseline[p.Key].V[m]>=0&&p.V[m]-baseline[p.Key].V[m]>=(m==9?200:131072))
-                    .OrderByDescending(p=>p.V[m]-baseline[p.Key].V[m]).ToList();
+                long limit=rules.GrowthLimit(m);
+                var candidates=last.Rows.Where(p=>origin.ContainsKey(p.Key)&&origin[p.Key].V[m]>=0&&p.V[m]-origin[p.Key].V[m]>=limit)
+                    .OrderByDescending(p=>p.V[m]-origin[p.Key].V[m]).ToList();
                 if(candidates.Count>12)Warnings.Add(Style.Titles[m]+Lang.T(" · проверены 12 наибольших приростов"," · checked the 12 largest increases"));
                 foreach(var item in candidates.Take(12)){
                     token.ThrowIfCancellationRequested();
-                    var signal=Growth(item,m,archive.Plot(left,To,m,item));
+                    var signal=Growth(item,m,archive.Plot(left,To,m,item),1,limit);
                     if(signal!=null)All.Add(signal);
                 }
             }
@@ -216,12 +276,17 @@ namespace CpuWatch {
         public void Group(){
             Groups=All.GroupBy(x=>x.Key,StringComparer.OrdinalIgnoreCase).Select(g=>new Incident(g)).OrderByDescending(x=>x.Priority).ThenByDescending(x=>x.Burst).ThenByDescending(x=>x.Latest.Time).ToList();
         }
-        public static Evidence Load(string folder,Archive archive,int days,CancellationToken token){
-            var d=new Evidence{To=Frame.Unix(DateTime.UtcNow)};d.From=d.To-days*86400+1;
+        public static Evidence Windows(long from,long to,CancellationToken token){
+            var d=new Evidence{From=from,To=to};
             d.ReadChannel("System","EventID=7031 or EventID=7034 or EventID=4101 or EventID=41 or EventID=17 or EventID=18 or EventID=19 or EventID=20 or EventID=46 or EventID=7 or EventID=51 or EventID=153 or EventID=129",token);
             d.ReadChannel("Application","EventID=1000 or EventID=1001 or EventID=1002",token);
+            return d;
+        }
+        public static Evidence Load(string folder,Archive archive,int days,CancellationToken token){
+            long now=Frame.Unix(DateTime.UtcNow);
+            var d=Windows(now-days*86400+1,now,token);
             try{d.Local(folder);}catch(Exception){d.Warnings.Add(Lang.T("Журнал CPU Watch недоступен","CPU Watch log unavailable"));}
-            try{d.Scan(archive,token);}catch(OperationCanceledException){throw;}catch(Exception){d.Warnings.Add(Lang.T("История замеров недоступна","Sample history unavailable"));}
+            try{d.Scan(archive,token,new AlertRules(folder));}catch(OperationCanceledException){throw;}catch(Exception){d.Warnings.Add(Lang.T("История замеров недоступна","Sample history unavailable"));}
             d.Group();return d;
         }
     }

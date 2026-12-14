@@ -6,10 +6,70 @@ using System.Threading;
 namespace CpuWatch{
  static class ArchiveChecks{
     static void Assert(bool ok,string label){if(!ok)throw new Exception(label);Console.WriteLine("PASS "+label);}
+    static void GpuChecks(){
+        var source=new MonitorData();
+        var item=new Entry{Name="GPU test",Pid=120,Born=33};
+        var rows=new System.Collections.Generic.Dictionary<int,Entry>{{120,item}};
+        var f=new Frame();
+        var history=(System.Collections.Generic.Dictionary<string,Reading>)typeof(MonitorData)
+            .GetField("prior",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(source);
+        history[item.Key]=new Reading{Id=item.Pid,Start=item.Born};
+        Action<long,ulong,ulong> measure=(time,busy,other)=>{
+            item.V[1]=-1;
+            source.GpuIntervals(f,rows,new System.Collections.Generic.Dictionary<string,Engine>{
+                {"A",new Engine{Pid=item.Pid,Device="A",Time=time,Busy=busy}},
+                {"B",new Engine{Pid=item.Pid,Device="B",Time=time,Busy=other}}
+            });
+        };
+        const ulong origin=18446744063739209303UL;
+        measure(0,origin,0);
+        Assert(f.V[1]<0&&item.V[1]<0,"GPU first sample unknown");
+        measure(10000000,origin,0);
+        Assert(f.V[1]==0&&item.V[1]==0,"GPU confirmed idle with unsigned source");
+        measure(20000000,origin+2500000,1000000);
+        Assert(f.V[1]==2500&&item.V[1]==2500,"GPU max across engines and unsigned delta");
+        measure(30000000,0,1500000);
+        Assert(f.V[1]<0&&item.V[1]<0,"GPU reset is unknown despite another valid device");
+        measure(40000000,1500000,1500000);
+        Assert(f.V[1]==1500&&item.V[1]==1500,"GPU recovers on next interval");
+        item.Born++;
+        measure(50000000,2000000,1600000);
+        Assert(f.V[1]<0&&item.V[1]<0,"GPU PID reuse needs a new baseline");
+    }
     public static void Test(){
+        GpuChecks();
         string root=Path.Combine(Path.GetTempPath(),"CpuWatch-"+Guid.NewGuid().ToString("N"));
         try{
             var store=new Archive(root);
+            long hour=Frame.Unix(DateTime.UtcNow)/3600*3600-6*3600;
+            var born=Frame.Epoch.AddSeconds(hour).ToFileTimeUtc();
+            var child=new Entry{Pid=55,Name="ChildApp",Born=born,Parent=new Creator{Pid=40}};
+            var parent=new Entry{Pid=40,Name="WrongApp",Born=born+1};
+            var map=new System.Collections.Generic.Dictionary<int,Entry>{{55,child},{40,parent}};
+            Creator.Resolve(map);
+            Assert(child.Parent.Name==null,"never substitute a younger creator PID");
+            parent.Born=born-10000;parent.Name="Starter";
+            Creator.Resolve(map);
+            Assert(child.Parent.Name=="Starter","validated parent name");
+            foreach(int offset in new[]{10,3600,20,3610,3620}){
+                var a=new Frame{T=hour+offset};
+                if(offset>10)child.Parent=new Creator{Pid=40};
+                child.V[0]=offset;a.Rows.Add(child);store.Save(a);
+            }
+            store=new Archive(root);
+            Assert(store.Plot(hour,hour+3650,0,child).Select(x=>x.Value).SequenceEqual(new long[]{10,20,3600,3610,3620}),"clock rollback merges compacted hour");
+            Assert(store.At(hour+10).Rows.Single().Parent.Name=="Starter"&&store.List(hour,hour+3650).Single().Parent.Name=="Starter","creator survives exit, compaction and reopen");
+            var observed=new Instance{First=hour*1000,Last=(hour+15)*1000,Pid=55,Name="ChildApp.exe"};
+            var other=new Instance{Pid=55,Name="ChildApp",Born=born+1000,First=hour+2};
+            Assert(RunMatch.Link(new[]{observed},new[]{child}).Count==1&&RunMatch.Link(new[]{observed},new[]{child,other}).Count==0,"unique lifetime required for start matching");
+            observed.Name="Different";
+            Assert(RunMatch.Link(new[]{observed},new[]{child}).Count==0,"PID alone never matches");
+            var peak=new Freeze.Peak{Metric=0};
+            var high=new Frame{T=hour};high.V[0]=8000;
+            var low=new Frame{T=hour+10};low.V[0]=200;
+            var jump=new Frame{T=hour+20};jump.V[0]=5600;
+            peak.Add(high,null);peak.Add(low,high);peak.Add(jump,low);
+            Assert(peak.Value==8000&&peak.LatestChange.Time==jump.T,"later spike below absolute maximum");
             Snapshot snap;var monitor=new Detector(Environment.ProcessorCount);var input=new MonitorData();
             input.Read(monitor,out snap);Thread.Sleep(1500);
             var f=input.Read(monitor,out snap);long t=f.T/3600*3600-7200;

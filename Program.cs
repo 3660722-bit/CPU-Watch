@@ -15,36 +15,38 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.2.3.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.0.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
         [STAThread] static void Main(string[] args) {
             Lang.Init(args);
 #if !STORE
+            if(args.Length>0&&args[0]=="--handle-service"){Environment.ExitCode=ProcessControl.ServiceRequest(args);return;}
             if(args.Length==2&&args[0]=="--temperature"){ThermalButton.Collect(args[1]);return;}
             if(args.Length==2&&args[0]=="--events"){Lifecycle.Collect(args[1]);return;}
             if(args.Length==2&&args[0]=="--traffic"){NetworkMeasure.Collect(args[1]);return;}
 #endif
             SetProcessDPIAware();
-            bool first;
-            using(var wake = new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\CpuWatch.Open.v1",out first)){
-                if(!first&&!args.Contains("--diagnose")) {wake.Set();return;}
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-
-                if(!first){
-                    var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CpuWatch");
-                    try{
-                        var db=new Archive(folder);
-                        using(var window=new Center(folder,db,s=>Watch.OpenSnapshot(db,s)))Application.Run(window);
-                    }catch(Exception ex){MessageBox.Show(ex.Message,"CPU Watch");}
+            using(var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\CpuWatch.Open.v1"))
+            using(var diagnose=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\CpuWatch.Diagnostics.v1"))
+            using(var hardware=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\CpuWatch.Balance.v1"))
+            using(var owner=new Mutex(false,@"Local\CpuWatch.Monitor.v1")){
+                bool acquired;
+                try{acquired=owner.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}
+                if(!acquired){
+                    (args.Contains("--diagnose")?diagnose:args.Contains("--balance")?hardware:wake).Set();
                     return;
                 }
-                using(var app=new Watch(wake,args.Contains("--tray"))){
+                try{
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                using(var app=new Watch(wake,args.Contains("--tray"),null,diagnose,hardware)){
                     if(args.Contains("--diagnose"))app.Diagnose();
-                    Application.Run(app);
+                    if(args.Contains("--balance"))app.OpenBalance();
+                    try{Application.Run(app);}finally{app.RestoreHints();}
                 }
+                }finally{owner.ReleaseMutex();}
             }
             if(Restart)Process.Start(Application.ExecutablePath);
         }
@@ -56,18 +58,33 @@ namespace CpuWatch {
         static readonly Color Bg=Color.FromArgb(14,21,34), Panel=Color.FromArgb(23,35,52), Ink=Color.FromArgb(221,234,247), Muted=Color.FromArgb(156,177,199), Mint=Color.FromArgb(99,238,209), Warn=Color.FromArgb(255,184,98);
         const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
         readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CpuWatch");
-        readonly Detector monitor=new Detector(Environment.ProcessorCount);
+        readonly Detector monitor;
+        readonly AlertRules rules;
         readonly Form form=new Form();
         readonly NotifyIcon tray=new NotifyIcon();
         readonly Icon normal=MakeIcon(Mint),hot=MakeIcon(Warn);
+        readonly DelayDetector delays=new DelayDetector();
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=Detector.Period*1000};
         readonly MonitorData input=new MonitorData();
+        readonly CoreReader coreSamples=new CoreReader();
         Dashboard dashboard;
         CompactView compact;
-        bool pendingAlert;
-        void MarkAlert(bool value){
-            pendingAlert=value;
-            if(compact!=null)compact.MarkAlert(value);
+        readonly Dictionary<string,Notice> pending=new Dictionary<string,Notice>(StringComparer.OrdinalIgnoreCase);
+        void MarkAlert(string key,int factor,Signal target){
+            pending[key??""]=new Notice{Key=key,Factor=factor,Target=target};
+            SyncAlertButtons();
+        }
+        void SyncAlertButtons(){
+            if(compact!=null)compact.MarkAlert(pending.Count>0);
+            if(dashboard!=null)dashboard.MarkAlert(pending.Count>0);
+            if(workspace!=null)workspace.MarkAlert(pending.Count);
+        }
+        void RulesChanged(){
+            foreach(string key in pending.Keys.Where(k=>rules.Setting(k)!=pending[k].Factor||!rules.Enabled(pending[k].Target)).ToList())pending.Remove(key);
+            int n=notices.Count;
+            while(n-->0){var item=notices.Dequeue();if(rules.Popup(item.Target))notices.Enqueue(item);}
+            SyncAlertButtons();
+            if(!busy&&!unavailable&&recent!=null&&recent.Total>=0)UpdateAlerts(last,recent);
         }
         readonly Panel host;
         readonly WindowMemory memory;
@@ -80,9 +97,12 @@ namespace CpuWatch {
         FormWindowState lastState=FormWindowState.Normal;
         EventSource events;
         readonly Warnings warnings;
+        readonly CriticalAlerts critical;
         Archive archive;
+        readonly SmartRestart smartRestart;
         readonly ToolStripMenuItem auto=new ToolStripMenuItem(Lang.T("Запускать при входе в Windows","Start when I sign in to Windows"));
-        readonly RegisteredWaitHandle wakeHandle;
+        readonly List<RegisteredWaitHandle> listeners=new List<RegisteredWaitHandle>();
+        WorkspaceView workspace;
         bool exiting,busy;
         DateTime lastFailure;
         static Icon MakeIcon(Color c){
@@ -94,29 +114,102 @@ namespace CpuWatch {
             }
         }
         Center center;
-        public static void OpenSnapshot(Archive archive,Signal signal){
-            using(var dialog=new Form{Text=Lang.T("CPU Watch · Снимок нагрузки","CPU Watch · Load snapshot"),AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterScreen}){
-                Ui.DarkFrame(dialog);float dpi;using(var g=dialog.CreateGraphics())dpi=g.DpiX/96f;
-                var board=new Dashboard(archive,dpi,()=>{},()=>{},dialog.Close);
-                board.SnapshotMode();
-                dialog.Controls.Add(board);
-                var bounds=Screen.PrimaryScreen.WorkingArea;
-                dialog.AutoScroll=bounds.Width<1030*dpi+24||bounds.Height<640*dpi+60;
-                dialog.ClientSize=new Size(Math.Min(board.Width,bounds.Width-24),Math.Min(board.Height,bounds.Height-60));
-                Flex.Attach(dialog,board,dpi,Dashboard.PreferredWidth,640);
-                WindowMemory.Remember(dialog,"snapshot");
-                dialog.Shown+=(s,e)=>board.Navigate(signal);
-                dialog.ShowDialog();
-            }
+        readonly BalancePlanner planner;
+        public void RestoreHints(){planner.Shutdown();}
+        void ChangeLanguage(string code){
+            if(code==Lang.Code||!ReadyToExit())return;
+            try{Lang.Save(code);Program.Restart=true;ExitThread();}
+            catch(Exception ex){MessageBox.Show(form,ex.Message,"CPU Watch");}
+        }
+        bool ReadyToExit(){
+            return planner.Shutdown()||MessageBox.Show(form,
+                Lang.T("Не удалось отменить все предпочтения ядер. При выходе они могут остаться до завершения потоков. Всё равно выйти?",
+                    "Some core preferences could not be restored and may remain until the threads exit. Exit anyway?"),
+                "CPU Watch",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+        }
+        public void OpenBalance(){
+            Show();workspace.ToHardware(true);
+        }
+        void ShowLatestAlert(){
+            var notice=pending.Values.OrderByDescending(x=>x.Target.Time).FirstOrDefault();
+            if(notice==null){Diagnose();return;}
+            Show();
+            center=workspace.Diagnostics();
+            if(center!=null)center.FocusAlert(notice.Target,()=>ReadNotice(notice.Key,notice.Target));
         }
         public void Diagnose(){
-            MarkAlert(false);
-            if(center!=null&&!center.IsDisposed){center.WindowState=FormWindowState.Normal;center.Activate();return;}
-            center=new Center(folder,archive,s=>{Show();if(!detailed)Switch(true);dashboard.Navigate(s);form.BringToFront();});
-            center.Icon=normal;center.Show();
+            Show();
+            var opened=workspace.Diagnostics();
+            if(opened==null)return;
+            center=opened;
+            if(center.Loaded)center.RefreshEvents();
         }
-        public Watch(EventWaitHandle wake,bool hidden,string testFolder=null) {
+        // NotifyIcon only tells us that a balloon was clicked, not which one.
+        // Keep a single active target until the shell reports a click or a dismissal.
+        sealed class Notice {
+            public Signal Target;
+            public string Key,Title,Message;
+            public int Factor;
+        }
+        readonly Queue<Notice> notices=new Queue<Notice>();
+        readonly System.Windows.Forms.Timer advance=new System.Windows.Forms.Timer();
+        Notice activeNotice,lastNotice;
+        void Notify(Signal target,string key,int factor,string title,string message){
+            if(!rules.Popup(target))return;
+            if(notices.Count>=12)notices.Dequeue();
+            notices.Enqueue(new Notice{Target=target,Key=key,Factor=factor,Title=title,Message=message});
+            if(activeNotice==null)NextNotice();
+        }
+        void NextNotice(){
+            advance.Stop();activeNotice=null;
+            while(!exiting&&notices.Count>0){
+                var next=notices.Dequeue();
+                if(rules.Setting(next.Key)!=next.Factor||!rules.Popup(next.Target))continue;
+                activeNotice=lastNotice=next;
+                // Windows can suppress balloons without delivering the close callback.
+                advance.Interval=120000;advance.Start();
+                if(tray.Visible)tray.ShowBalloonTip(10000,next.Title,next.Message,ToolTipIcon.Warning);
+                break;
+            }
+        }
+        void NoticeClosed(){
+            if(exiting||activeNotice==null)return;
+            advance.Stop();advance.Interval=750;advance.Start();
+        }
+        void NoticeClicked(){
+            var notice=activeNotice??lastNotice;
+            if(exiting||notice==null)return;
+            NoticeClosed();
+            OpenAlert(notice.Target,notice.Key);lastNotice=null;
+        }
+        internal void OpenAlert(Signal target,string key){
+            Show();
+            if(target.MeasuredRun!=null&&target.MeasuredRun.Born>0)
+                workspace.ToHistory(target);
+            else{
+                center=workspace.Diagnostics();
+                if(center==null)return;
+                center.FocusAlert(target,()=>ReadNotice(key,target));
+                return;
+            }
+            ReadNotice(key,target);
+        }
+        void ReadNotice(string key,Signal target){
+            Notice current;
+            if(pending.TryGetValue(key??"",out current)&&current.Target==target)pending.Remove(key??"");
+            SyncAlertButtons();
+        }
+        void Listen(EventWaitHandle handle,Action action){
+            if(handle==null)return;
+            listeners.Add(ThreadPool.RegisterWaitForSingleObject(handle,(s,timeout)=>{
+                try{if(!exiting)form.BeginInvoke(new Action(()=>{if(!exiting)action();}));}catch(InvalidOperationException){}
+            },null,Timeout.Infinite,false));
+        }
+        public Watch(EventWaitHandle wake,bool hidden,string testFolder=null,EventWaitHandle diagnose=null,EventWaitHandle hardware=null) {
             if(testFolder!=null)folder=testFolder;
+            rules=new AlertRules(folder);
+            monitor=new Detector(Environment.ProcessorCount,rules);
+            rules.Changed+=RulesChanged;
             Ui.DarkFrame(form);form.SuspendLayout();
             form.AutoScaleMode=AutoScaleMode.None;
             form.Text=Lang.T("CPU Watch · История нагрузки","CPU Watch · Load history");form.Icon=normal;form.BackColor=Bg;
@@ -125,8 +218,13 @@ namespace CpuWatch {
             host=new MonitorPanel{Dock=DockStyle.Fill};
             memory=new WindowMemory(folder);
             form.Controls.Add(host);
-            try{archive=new Archive(folder);}catch(Exception ex){Log(Lang.T("Не удалось открыть историю · ","Could not open history · ")+ex.Message);}
-            form.FormClosing+=(s,e)=>{SaveWindow();if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
+            try{archive=new Archive(folder);}catch(Exception ex){
+                archive=new Archive(folder,true);
+                Log(Lang.T("Не удалось открыть историю · ","Could not open history · ")+ex.Message);
+            }
+            planner=new BalancePlanner(folder,archive,Log);
+            if(testFolder==null)smartRestart=new SmartRestart(rules,folder,Log);
+            form.FormClosing+=(s,e)=>{if(e.CloseReason==CloseReason.WindowsShutDown)planner.Shutdown();SaveWindow();if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
             form.Resize+=(s,e)=>{
                 if(switching)return;
                 if(form.WindowState==FormWindowState.Minimized)form.Hide();
@@ -135,38 +233,45 @@ namespace CpuWatch {
             form.ResumeLayout(true);
             var menu=new ContextMenuStrip();
             menu.Items.Add(Lang.T("Открыть CPU Watch","Open CPU Watch"),null,(s,e)=>Show());
+            menu.Items.Add(Lang.T("Балансировка","Balancing"),null,(s,e)=>OpenBalance());
+            var undoHints=menu.Items.Add(Lang.T("Отменить балансировку","Undo balancing"),null,(s,e)=>planner.Undo());
+            menu.Opening+=(s,e)=>undoHints.Visible=planner.Live.Any();
             menu.Items.Add(Lang.T("Центр диагностики","Diagnostics"),null,(s,e)=>Diagnose());
-            menu.Items.Add(Lang.T("Отметить зависание","Mark a freeze"),null,(s,e)=>{Log("[MARK]");tray.ShowBalloonTip(2500,"CPU Watch",Lang.T("Отметка добавлена в центр диагностики.","Marker added to Diagnostics."),ToolTipIcon.Info);});
+            rules.AddToTray(menu);
             menu.Items.Add(Lang.T("Журнал","Log"),null,(s,e)=>OpenLog());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(Lang.English?"Русский  ·  Restart":"English  ·  Перезапустить",null,(s,e)=>{
-                try{Lang.Switch();Program.Restart=true;ExitThread();}
-                catch(Exception ex){MessageBox.Show(ex.Message,"CPU Watch");}
-            });
+            var langMenu=new ToolStripMenuItem(Lang.T("Язык","Language"));
+            Lang.Choices(langMenu.DropDownItems,ChangeLanguage);
+            menu.Items.Add(langMenu);
 #if STORE
             menu.Items.Add(Lang.T("Автозагрузка Windows","Windows startup settings"),null,(s,e)=>Launch("ms-settings:startupapps",""));
 #else
             menu.Items.Add(auto);auto.Click+=(s,e)=>ToggleStart();
             menu.Opening+=(s,e)=>{try{auto.Checked=Started();}catch{auto.Enabled=false;}};
 #endif
-            menu.Items.Add(Lang.T("Выход","Exit"),null,(s,e)=>ExitThread());
+            menu.Items.Add(Lang.T("Выход","Exit"),null,(s,e)=>{if(ReadyToExit())ExitThread();});
             tray.Icon=normal;tray.Text=Lang.T("CPU Watch · наблюдение","CPU Watch · Monitoring");tray.ContextMenuStrip=menu;
-            tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left) Show();};tray.BalloonTipClicked+=(s,e)=>Diagnose();tray.Visible=testFolder==null;
+            tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left) Show();};tray.BalloonTipClicked+=(s,e)=>NoticeClicked();
+            tray.BalloonTipClosed+=(s,e)=>NoticeClosed();
+            advance.Tick+=(s,e)=>NextNotice();tray.Visible=testFolder==null;
             var handle=form.Handle;
-            warnings=new Warnings(message=>{
+            Action<string,string,int,Signal> report=(message,key,factor,target)=>{
                 if(exiting)return;
                 try{form.BeginInvoke(new Action(()=>{
-                    if(exiting)return;
-                    MarkAlert(true);
+                    if(exiting||rules.Setting(key)!=factor||!rules.Enabled(target))return;
+                    MarkAlert(key,factor,target);
                     Log("[WATCH] "+message);
-                    tray.ShowBalloonTip(9000,Lang.T("CPU Watch · Проверьте диагностику","CPU Watch · Check Diagnostics"),message,ToolTipIcon.Warning);
+                    Notify(target,key,factor,Lang.T("CPU Watch · Проверьте диагностику","CPU Watch · Check Diagnostics"),message);
                 }));}catch(InvalidOperationException){}
+            };
+            warnings=new Warnings(report,rules,archive);
+            critical=new CriticalAlerts(rules,archive,monitor.Count,target=>{
+                var key=AlertRules.Key(target);
+                report(target.Subject+" · "+target.Note,key,rules.Setting(key),target);
             });
             if(testFolder==null)warnings.Subscribe(Log);
-            wakeHandle=ThreadPool.RegisterWaitForSingleObject(wake,(s,timeout)=>{
-                try{form.BeginInvoke(new Action(Show));}catch(InvalidOperationException){}
-            },null,Timeout.Infinite,false);
-            if(testFolder==null){timer.Tick+=(s,e)=>Poll();timer.Start();}
+            Listen(wake,Show);Listen(diagnose,Diagnose);Listen(hardware,OpenBalance);
+            if(testFolder==null){delays.Tick();timer.Tick+=(s,e)=>{if(delays.Tick())Log("[DELAY]");Poll();planner.Tick(DateTime.UtcNow);};timer.Start();}
             if(!hidden)Show();
             if(testFolder==null)form.BeginInvoke(new Action(Poll));
         }
@@ -177,12 +282,21 @@ namespace CpuWatch {
         }
         void EnsureViews(){
             if(dashboard!=null)return;
-            dashboard=new Dashboard(archive,dpi,OpenLog,()=>Launch(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"),""),Hide);
-            dashboard.Diagnose=Diagnose;
-            compact=new CompactView(dpi,OpenLog,()=>Launch(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"),""),Hide);
-            compact.Diagnose=Diagnose;
-            compact.MarkAlert(pendingAlert);
-            compact.Expand=p=>{Switch(true);if(p!=null)dashboard.FocusProcess(p);};
+            dashboard=new Dashboard(archive,dpi,OpenLog,()=>Launch(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"),""),Hide,rules);
+            dashboard.Diagnose=ShowLatestAlert;dashboard.Balance=OpenBalance;dashboard.Planner=planner;
+            compact=new CompactView(dpi,OpenLog,()=>Launch(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"),""),Hide,rules,archive);
+            compact.ChangeLanguage=ChangeLanguage;compact.Diagnose=ShowLatestAlert;compact.Balance=OpenBalance;compact.Planner=planner;
+            workspace=new WorkspaceView(form,dashboard,dpi,()=>{
+                var view=new Center(folder,archive,item=>workspace.ToHistory(item),rules:rules);
+                view.Icon=normal;
+                return view;
+            },planner,()=>Switch(false),()=>{if(!detailed)Switch(true);});
+            workspace.ChangeLanguage=ChangeLanguage;
+            workspace.Rules=rules;
+            workspace.OpenAnomalies=ShowLatestAlert;
+            workspace.RefreshHistory=UpdateVisible;
+            SyncAlertButtons();
+            compact.Expand=p=>{Switch(true);workspace.ToHistory();if(p!=null)dashboard.FocusProcess(p);};
             compact.SetWindow(memory.CoreSeconds);
             compact.WindowChanged=seconds=>memory.CoreSeconds=seconds;
             compact.SetCores(memory.CoresOpen);
@@ -198,7 +312,7 @@ namespace CpuWatch {
         }
         void Fit(){
             if(form.WindowState==FormWindowState.Minimized||host.ClientSize.Width<1)return;
-            Control active=detailed?(Control)dashboard:compact;
+            Control active=detailed?(Control)workspace:compact;
             active.Size=new Size(Math.Max(active.MinimumSize.Width,host.ClientSize.Width),Math.Max(active.MinimumSize.Height,host.ClientSize.Height));
         }
         string ViewKey {get{return detailed?"full":compact.CoresOpen?"cores":"compact";}}
@@ -225,15 +339,15 @@ namespace CpuWatch {
                 form.MinimumSize=new Size(width,Math.Min(work.Height-12,(int)((full?642:map?546:362)*dpi)));
                 if(!full)form.MaximumSize=new Size(width,work.Height);
                 compact.MinimumSize=new Size((int)(538*dpi),(int)((map?492:300)*dpi));
-                host.Controls.Clear();dashboard.Visible=full;compact.Visible=!full;
+                host.Controls.Clear();workspace.Visible=full;compact.Visible=!full;
                 host.AutoScrollPosition=Point.Empty;
-                Control active=full?(Control)dashboard:compact;
+                Control active=full?(Control)workspace:compact;
                 // Never retain the previous view's virtual extent when the hardware map folds.
                 host.AutoScroll=width-frameWidth<active.MinimumSize.Width||
                     form.MinimumSize.Height-(form.Height-form.ClientSize.Height)<active.MinimumSize.Height;
                 active.Location=Point.Empty;host.Controls.Add(active);
                 form.Text=full?Lang.T("CPU Watch · Подробно","CPU Watch · Details"):Lang.T("CPU Watch · Кратко","CPU Watch · Compact");
-                var size=new Size((int)((full?Dashboard.PreferredWidth:712)*dpi)+form.Width-form.ClientSize.Width,(int)((full?722:map?705:446)*dpi)+form.Height-form.ClientSize.Height);
+                var size=new Size((int)((full?Dashboard.PreferredWidth:712)*dpi)+form.Width-form.ClientSize.Width,(int)((full?802:map?705:446)*dpi)+form.Height-form.ClientSize.Height);
                 if(toggleCores)size=new Size(width,previous.Height+(int)((map?259:-259)*dpi));
                 memory.Restore(form,ViewKey,size,dpi,!initial);
                 lastState=form.WindowState;Fit();
@@ -244,20 +358,30 @@ namespace CpuWatch {
         }
         void UpdateVisible(){
             if(!form.Visible)return;
+            if(detailed&&!workspace.ShowHistory)return;
             if(last!=null){
-                if(detailed)dashboard.UpdateFrame(last,recent,lastHint,lastError);
-                else compact.UpdateFrame(last,recent,lastError);
+                if(detailed)dashboard.UpdateFrame(last,recent,lastHint,lastError,warnings.Markers(last,recent));
+                else compact.UpdateFrame(last,recent,lastError,warnings.Markers(last,recent));
             }else if(detailed)dashboard.RefreshNow();
             if(unavailable){
-                string message=Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s");
+                string message=busy?Lang.T("Данные устарели · ожидаю источник","Stale data · waiting for provider"):Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s");
                 if(detailed)dashboard.Failed(message);else compact.Failed(message);
             }
         }
         internal void Show(){
             if(exiting)return;
             EnsureViews();
-            if(form.WindowState==FormWindowState.Minimized)form.WindowState=lastState;
-            form.Show();form.Activate();Fit();
+            // Changing WindowState while hidden can turn the minimized icon's
+            // location into the normal window's restore bounds. Show it first.
+            bool restore=form.WindowState==FormWindowState.Minimized;
+            var target=lastState;
+            switching=true;
+            try{
+                form.Show();
+                if(restore)form.WindowState=target;
+                WindowMemory.EnsureVisible(form);
+            }finally{switching=false;}
+            form.Activate();Fit();
             UpdateVisible();
         }
         bool Started(){return String.Equals(Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,"CpuWatch",null) as string,StartupCommand,StringComparison.OrdinalIgnoreCase);}
@@ -271,13 +395,8 @@ namespace CpuWatch {
         }
         string LogPath { get{return Path.Combine(folder,"events.log");} }
         void Log(string message) {
-            try{
-                Directory.CreateDirectory(folder);
-                if(File.Exists(LogPath) && new FileInfo(LogPath).Length>1048576) {
-                    File.Copy(LogPath,LogPath+".previous",true);File.WriteAllText(LogPath,"",Encoding.UTF8);
-                }
-                File.AppendAllText(LogPath,DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+"   "+message+Environment.NewLine,Encoding.UTF8);
-            } catch(Exception ex){if(dashboard!=null)dashboard.Failed(Lang.T("Журнал недоступен · ","Log unavailable · ")+ex.Message);}
+            try{EventJournal.Append(folder,DateTime.Now,message);}
+            catch(Exception ex){if(dashboard!=null)dashboard.Failed(Lang.T("Журнал недоступен · ","Log unavailable · ")+ex.Message);}
         }
         void Launch(string exe,string arg) {
             try{Process.Start(exe,arg);}catch(Exception ex){MessageBox.Show(ex.Message,"CPU Watch");}
@@ -291,35 +410,69 @@ namespace CpuWatch {
             return ((int)seconds/60).ToString("00")+":"+((int)seconds%60).ToString("00");
         }
         string Summary(Load p){return String.Format(Lang.T("{0}  PID {1}  ·  {2} мин:с  ·  {3:N2} ядра  ·  {4:N2}% CPU","{0}  PID {1}  ·  {2} min:s  ·  {3:N2} cores  ·  {4:N2}% CPU"),p.Process.Name,p.Process.Id,Duration(p.Seconds),p.Average,p.Average*100/monitor.Count);}
+        void UpdateAlerts(Frame f,Snapshot snap){
+            // A rule may have changed while the background sample was being collected.
+            foreach(var p in snap.Rows)if(p.Alerted&&!monitor.Eligible(p))p.Alerted=false;
+            int n=snap.Rows.Count(p=>p.Alerted);
+            tray.Icon=n>0?hot:normal;
+            tray.Text="CPU Watch · CPU "+Style.Format(f.V[0],0)+" · GPU "+Style.Format(f.V[1],1)+(n>0?Lang.T(" · Внимание "," · Alerts ")+n:"");
+            lastHint=n>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+n+Lang.T("   /   проверь журнал","   /   check the log"):String.Format(Lang.T("Замер каждые 10 с   ·   30 дней на этом ПК   ·   Порог 0,85 ядра за {0} мин","Every 10 s   ·   30 days on this PC   ·   0.85 cores for {0} min"),rules.Limit(AlertKind.Cpu));
+            UpdateVisible();
+        }
+        long startedPoll;
         async void Poll(){
-            if(busy || exiting)return;
-            busy=true;
+            if(exiting)return;
+            if(busy){
+                if(!unavailable&&Stopwatch.GetTimestamp()-startedPoll>20*Stopwatch.Frequency){
+                    unavailable=true;
+                    tray.Icon=hot;tray.Text=Lang.T("CPU Watch · замер задержан","CPU Watch · sample delayed");
+                    UpdateVisible();
+                }
+                return;
+            }
+            busy=true;startedPoll=Stopwatch.GetTimestamp();
             try{
+                rules.Reload();
                 Snapshot snap=null;
                 string error="";
                 var f=await Task.Run(()=>{
                     var frame=input.Read(monitor,out snap);
+                    if(rules.AutoRender){
+                        try{rules.Render.Observe(frame);}catch(EntryPointNotFoundException){rules.Render.Reset();}
+                    }else rules.Render.Reset();
+                    // Use the same poll and transaction. Never start WMI for core history.
+                    try{frame.Cores=coreSamples.Read(15,true);}catch(Exception){frame.Cores=null;}
                     {
-                        try{if(archive==null)throw new IOException(Lang.T("Файл недоступен","File unavailable"));archive.Save(frame);}
+                        try{archive.Save(frame);}
+                        catch(InvalidDataException ex){error=ex.Message;}
                         catch(Exception ex){error=Lang.T("История не записана · ","History not saved · ")+ex.Message;}
+                    }
+                    if(!exiting){
+                        warnings.Observe(frame);
+                        critical.Observe(frame,error==""?smartRestart:null);
                     }
                     return frame;
                 });
                 if(exiting)return;
                 last=f;recent=snap;lastError=error;unavailable=false;
-                warnings.Observe(f);
                 if(error!="")ReportProblem(error);
                 if(snap.Total<0){lastHint=Lang.T("Собираю замер за 10 секунд…","Collecting a 10-second sample…");UpdateVisible();return;}
-                int n=snap.Rows.Count(p=>p.Alerted);
-                tray.Icon=n>0?hot:normal;
-                tray.Text="CPU Watch · CPU "+Style.Format(f.V[0],0)+" · GPU "+Style.Format(f.V[1],1)+(n>0?Lang.T(" · Внимание "," · Alerts ")+n:"");
-                lastHint=n>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+n+Lang.T("   /   проверь журнал","   /   check the log"):Lang.T("Замер каждые 10 с   ·   30 дней на этом ПК   ·   Порог 0,85 ядра за 5 мин","Every 10 s   ·   30 days on this PC   ·   Threshold 0.85 cores for 5 min");
-                UpdateVisible();
+                UpdateAlerts(f,snap);
+                snap.Alerts.RemoveAll(p=>!p.Alerted);
+                snap.Recovered.RemoveAll(p=>!monitor.Eligible(p));
                 foreach(var p in snap.Recovered)Log(Lang.T("Нагрузка спала или процесс завершён · ","Load dropped or process exited · ")+Summary(p));
                 foreach(var p in snap.Alerts)Log(Lang.T("Длительная нагрузка · ","Sustained load · ")+Summary(p));
                 if(snap.Alerts.Count>0){
-                    MarkAlert(true);
-                    tray.ShowBalloonTip(12000,Lang.T("CPU Watch · нагрузка дольше 5 минут","CPU Watch · High load for over 5 minutes"),Summary(snap.Alerts[0])+(snap.Alerts.Count>1?Lang.T(" и ещё "," and more ")+(snap.Alerts.Count-1):""),ToolTipIcon.Warning);
+                    foreach(var load in snap.Alerts){
+                        var p0=load.Process;
+                        var target=new Signal{Time=f.T,Source="CPU Watch",Type=Lang.T("Нагрузка","Load"),Subject=p0.Name,
+                            Pid=p0.Id,Born=p0.Start,Note=Summary(load)};
+                        var key=AlertRules.Key(p0.Name);int factor=rules.Setting(key);
+                        MarkAlert(key,factor,target);
+                        if(load==snap.Alerts[0])Notify(target,key,factor,
+                            Lang.T("CPU Watch · длительная нагрузка","CPU Watch · Sustained load"),
+                            target.Note+(snap.Alerts.Count>1?Lang.T(" и ещё "," and more ")+(snap.Alerts.Count-1):""));
+                    }
                 }
             }catch(Exception ex){
                 if(exiting)return;monitor.Reset();tray.Icon=hot;tray.Text=Lang.T("CPU Watch · нет данных","CPU Watch · No data");
@@ -330,7 +483,11 @@ namespace CpuWatch {
             }finally{busy=false;}
         }
         protected override void ExitThreadCore(){
-            SaveWindow();exiting=true;warnings.Dispose();if(center!=null&&!center.IsDisposed)center.Close();if(events!=null)events.Dispose();timer.Stop();timer.Dispose();wakeHandle.Unregister(null);
+            if(smartRestart!=null)smartRestart.Stop();
+            planner.Shutdown();SaveWindow();exiting=true;
+            foreach(var listener in listeners)listener.Unregister(null);
+            advance.Dispose();notices.Clear();activeNotice=lastNotice=null;warnings.Dispose();if(events!=null)events.Dispose();timer.Stop();timer.Dispose();
+            if(workspace!=null)workspace.Dispose();
             tray.Visible=false;tray.ContextMenuStrip.Dispose();tray.Dispose();form.Dispose();if(dashboard!=null&&!dashboard.IsDisposed)dashboard.Dispose();if(compact!=null&&!compact.IsDisposed)compact.Dispose();normal.Dispose();hot.Dispose();
             base.ExitThreadCore();
         }

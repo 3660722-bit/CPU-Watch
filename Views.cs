@@ -11,7 +11,41 @@ namespace CpuWatch {
     sealed class ProcessGrid:DataGridView {
         public ProcessGrid(){
             DoubleBuffered=true;
+            AllowUserToResizeColumns=false;
+            ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
             RowTemplate=new ProcessRow();
+        }
+        protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e){
+            base.OnCellPainting(e);
+            if(e.Handled||e.RowIndex!=-1||e.ColumnIndex<0)return;
+            e.Paint(e.ClipBounds,e.PaintParts);
+            var bounds=e.CellBounds;
+            using(var pen=new Pen(Color.FromArgb(102,132,157)))
+                e.Graphics.DrawLine(pen,bounds.Right-1,bounds.Top+3,bounds.Right-1,bounds.Bottom-4);
+            e.Handled=true;
+        }
+        internal static DataGridViewColumn Flag(int width){
+            var flag=new DataGridViewTextBoxColumn{CellTemplate=new ProcessGrid.ProcessCell(),Name="Priority",HeaderText="!",
+                Width=width,AutoSizeMode=DataGridViewAutoSizeColumnMode.None,SortMode=DataGridViewColumnSortMode.Programmatic};
+            flag.DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleCenter;
+            flag.DefaultCellStyle.Padding=Padding.Empty;
+            flag.ToolTipText=Lang.T("Приоритет за 5 минут. Красный — высокий, жёлтый — средний, синий — низкий. Нажмите для сортировки.",
+                "Priority in the last 5 minutes. Red is high, yellow medium, blue low. Click to sort.");
+            return flag;
+        }
+        internal static void DrawFlag(DataGridViewCellPaintingEventArgs e,Incident mark){
+            e.Paint(e.ClipBounds,DataGridViewPaintParts.All&~DataGridViewPaintParts.ContentForeground);
+            if(mark!=null){
+                int u=Math.Max(2,e.CellBounds.Height/9);
+                int x=e.CellBounds.Left+e.CellBounds.Width/2,y=e.CellBounds.Top+e.CellBounds.Height/2;
+                using(var brush=new SolidBrush(Style.PriorityColor(mark.Priority))){
+                    e.Graphics.FillRectangle(brush,x-3*u,y-3*u,6*u,6*u);
+                    brush.Color=Style.Bg;
+                    e.Graphics.FillRectangle(brush,x-u/2,y-2*u,u,3*u-1);
+                    e.Graphics.FillRectangle(brush,x-u/2,y+u+1,u,u);
+                }
+            }
+            e.Handled=true;
         }
         protected override AccessibleObject CreateAccessibilityInstance(){return new GridInfo(this);}
         sealed class GridInfo:DataGridViewAccessibleObject {
@@ -195,12 +229,21 @@ namespace CpuWatch {
         readonly DataGridView list;
         readonly CoreMap map;
         readonly Button cores,alerts;
-        public Action Diagnose=delegate{};
-        public void MarkAlert(bool pending){
-            alerts.Text=pending?Lang.T("! Аномалии","! Anomalies"):Lang.T("Аномалии","Anomalies");
-            alerts.BackColor=pending?Style.Warn:Style.Line;
-            alerts.ForeColor=pending?Style.Bg:Style.Mint;
+        public Action Diagnose=delegate{}, Balance=delegate{};
+        readonly Button auto;
+        readonly ToolTip compactTip=new ToolTip();
+        BalancePlanner planner;
+        public BalancePlanner Planner {
+            get{return planner;}
+            set{
+                if(planner!=null)planner.Changed-=UpdateAuto;
+                planner=value;
+                if(planner!=null)planner.Changed+=UpdateAuto;
+                UpdateAuto();
+            }
         }
+        void UpdateAuto(){BalancePlanner.PaintAuto(auto,planner);}
+        public void MarkAlert(bool pending){Ui.SetAlert(alerts,pending);}
         readonly Label meanTitle,meanValue;
         readonly SecondsBox interval;
         readonly ThermalButton temperature;
@@ -211,7 +254,7 @@ namespace CpuWatch {
         public void MonitorCores(bool active){map.SetActive(active&&CoresOpen);temperature.SetActive(active&&CoresOpen);}
         public void SetCores(bool open){
             CoresOpen=open;
-            cores.Text=open?Lang.T("Ядра + GPU  ▴","Cores + GPU  ▴"):Lang.T("Ядра + GPU  ▾","Cores + GPU  ▾");
+            cores.Text=open?"Cores + GPU  ▴":"Cores + GPU  ▾";
             cores.BackColor=open?Style.Mint:Style.Line;
             cores.ForeColor=open?Style.Bg:Style.Ink;
             cores.FlatAppearance.MouseOverBackColor=open?Color.FromArgb(129,249,221):Color.FromArgb(58,88,112);
@@ -236,28 +279,44 @@ namespace CpuWatch {
             }
             list.SetBounds(S(17),top,ClientSize.Width-2*S(17),Math.Max(0,stamp.Top-S(5)-top));
         }
-        List<Entry> rows=new List<Entry>();
+        List<Entry> rows=new List<Entry>(),sourceRows=new List<Entry>();
+        readonly ProcessRows tree;
+        const int FlagColumn=6;
+        Dictionary<int,Incident> markers=new Dictionary<int,Incident>();
+        Incident Marker(int row){
+            var group=row>=0&&row<rows.Count?rows[row] as ProcessGroup:null;
+            if(group!=null)return group.Alert;
+            Incident mark;
+            return row>=0&&row<rows.Count&&markers.TryGetValue(rows[row].Pid,out mark)?mark:null;
+        }
         Dictionary<string,Load> history=new Dictionary<string,Load>();
         int sort=-1;bool descending=true;
         public Action<Instance> Expand=delegate{};
+        public Action<string> ChangeLanguage=delegate{};
         readonly float dpi;
         int S(int n){return (int)Math.Round(n*dpi);}
         T Place<T>(T item,int x,int y,int w,int h,AnchorStyles anchor)where T:Control{
             item.SetBounds(S(x),S(y),S(w),S(h));item.Anchor=anchor;Controls.Add(item);return item;
         }
-        public CompactView(float scale,Action log,Action task,Action hide){
+        public CompactView(float scale,Action log,Action task,Action hide,AlertRules rules=null,Archive archive=null){
             dpi=scale;Size=new Size(S(630),S(446));BackColor=Style.Bg;Font=new Font("Consolas",9.5f);
             var tl=AnchorStyles.Top|AnchorStyles.Left;
             var tr=AnchorStyles.Top|AnchorStyles.Right;
             var bl=AnchorStyles.Bottom|AnchorStyles.Left;
             var br=AnchorStyles.Bottom|AnchorStyles.Right;
             Place(Ui.Brand(),18,8,175,40,tl);
+            Place(Lang.Picker(code=>ChangeLanguage(code)),190,13,46,30,tl);
             cpu=Place(new Pulse(0),287,9,153,38,tr);
             gpu=Place(new Pulse(1),447,9,166,38,tr);
-            status=Place(Ui.Label(Lang.T("Первый замер через 10 секунд","First sample in 10 seconds"),9,Style.Muted),17,49,306,28,tl|tr);
-            alerts=Place(Ui.Button("",()=>Diagnose()),333,51,136,26,tr);
+            status=Place(Ui.Label("…",9,Style.Muted),17,49,76,28,tl|tr);
+            status.AutoEllipsis=true;
+            Place(Ui.Button(Lang.T("Оптимизация ядер","Core optimization"),()=>Balance()),99,51,171,26,tr).Name="optimize";
+            auto=Place(Ui.Button("",()=>planner.SetAutomatic(!planner.Automatic)),275,51,74,26,tr);
+            auto.Name="autoBalance";UpdateAuto();compactTip.SetToolTip(auto,auto.AccessibleDescription);
+            Disposed+=(s,e)=>{if(planner!=null)planner.Changed-=UpdateAuto;compactTip.Dispose();};
+            alerts=Place(Ui.Button("",()=>Diagnose()),355,51,116,26,tr);
             MarkAlert(false);
-            cores=Place(Ui.Button(Lang.T("Ядра + GPU  ▾","Cores + GPU  ▾"),()=>ToggleCores()),477,51,136,26,tr);
+            cores=Place(Ui.Button("Cores + GPU  ▾",()=>ToggleCores()),477,51,136,26,tr);
             map=Place(new CoreMap(scale){Visible=false},17,83,596,218,tl);
             meanTitle=Place(Ui.Label(Lang.T("Обновление","Refresh"),9.5f,Style.Ink,true),18,0,99,31,tl);
             interval=Place(new SecondsBox(),119,0,78,28,tl);
@@ -273,7 +332,7 @@ namespace CpuWatch {
             list.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{ForeColor=Style.Ink,BackColor=Style.Line,SelectionForeColor=Style.Ink,SelectionBackColor=Style.Line,Font=new Font("Consolas",9)};
             list.DefaultCellStyle=new DataGridViewCellStyle{BackColor=Style.Panel,ForeColor=Style.Ink,SelectionBackColor=Color.FromArgb(40,64,85),SelectionForeColor=Style.Ink,Font=new Font("Consolas",9.5f),Padding=new Padding(3,0,3,0)};
             list.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(25,37,56);
-            string[] headings={Lang.T("Процесс","Process"),"PID","CPU","GPU",Lang.T("Ядер","Cores"),Lang.T("≥ 0,85","≥ 0.85")};
+            string[] headings={Lang.T("Процесс","Process"),"PID","CPU","GPU","Cores",Lang.T("≥ 0,85","≥ 0.85")};
             int[] widths={115,65,82,82,66,74};
             for(int i=0;i<headings.Length;i++){
                 var col=new DataGridViewTextBoxColumn{CellTemplate=new ProcessGrid.ProcessCell(),HeaderText=headings[i],MinimumWidth=S(widths[i]),FillWeight=i==0?210:widths[i],AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill,SortMode=DataGridViewColumnSortMode.Programmatic};
@@ -281,18 +340,33 @@ namespace CpuWatch {
                 if(i==2||i==3)LoadColors.Column(col,i-2);
                 list.Columns.Add(col);
             }
+            // Keep the existing metric indices while displaying the status column first.
+            var flag=ProcessGrid.Flag(S(35));
+            list.Columns.Add(flag);flag.DisplayIndex=0;
+            list.CellToolTipTextNeeded+=(s,e)=>{
+                if(e.ColumnIndex!=FlagColumn||e.RowIndex<0)return;
+                var mark=Marker(e.RowIndex);
+                e.ToolTipText=mark==null?"":mark.PriorityTip();
+            };
             list.Columns[5].ToolTipText=Lang.T("Время непрерывной нагрузки от 0,85 ядра","Time continuously using at least 0.85 cores");
             list.CellValueNeeded+=(s,e)=>{
                 if(e.RowIndex<0||e.RowIndex>=rows.Count)return;
+                if(e.ColumnIndex==FlagColumn){e.Value=Marker(e.RowIndex)==null?"":"!";return;}
                 var p=rows[e.RowIndex];Load l;history.TryGetValue(p.Key,out l);
+                var group=p as ProcessGroup;
+                if(group!=null&&e.ColumnIndex==4){e.Value=p.V[0]<0?"—":group.Cores.ToString("N2");return;}
+                if(group!=null&&e.ColumnIndex==5){int n=(int)group.Seconds;e.Value=n==0?"—":(n/60).ToString("00")+":"+(n%60).ToString("00");return;}
                 switch(e.ColumnIndex){
-                    case 0:e.Value=p.Name;break;case 1:e.Value=p.Pid;break;
+                    case 0:e.Value=ProcessRows.Title(p);break;case 1:if(group==null)e.Value=p.Pid;break;
                     case 2:case 3:e.Value=Style.Format(p.V[e.ColumnIndex-2],e.ColumnIndex-2);break;
                     case 4:e.Value=l==null?"—":l.Cores.ToString("N2");break;
                     case 5:e.Value=l==null||l.Seconds<=0?"—":((int)l.Seconds/60).ToString("00")+":"+((int)l.Seconds%60).ToString("00");break;
                 }
             };
             list.CellPainting+=(s,e)=>{
+                if(e.ColumnIndex==FlagColumn&&e.RowIndex>=0){
+                    ProcessGrid.DrawFlag(e,Marker(e.RowIndex));return;
+                }
                 if(e.RowIndex>=0&&e.RowIndex<rows.Count&&(e.ColumnIndex==2||e.ColumnIndex==3))
                     LoadColors.Paint(e,rows[e.RowIndex].V[e.ColumnIndex-2],e.ColumnIndex-2);
             };
@@ -300,14 +374,18 @@ namespace CpuWatch {
                 Load l;if(e.RowIndex>=0&&e.RowIndex<rows.Count&&(e.ColumnIndex==0||e.ColumnIndex==5)&&history.TryGetValue(rows[e.RowIndex].Key,out l)&&l.Seconds>0)e.CellStyle.ForeColor=l.Alerted?Style.Warn:Style.Mint;
             };
             map.BoardChanged=()=>{if(CoresOpen&&stamp!=null)PositionMap();};
-            ProcessMenu.Attach(list,i=>i<rows.Count?rows[i]:null,p=>Expand(p));
+            tree=new ProcessRows(list,i=>i>=0&&i<rows.Count?rows[i]:null,Order,dpi);
+            list.CellMouseClick+=(s,e)=>{
+                if(e.Button==MouseButtons.Left&&e.Clicks==1&&e.RowIndex>=0&&e.RowIndex<rows.Count)tree.Toggle(rows[e.RowIndex]);
+            };
+            compactTip.SetToolTip(list,Lang.T("Двойной щелчок → управление","Double-click → controls"));
+            ProcessMenu.Attach(list,i=>i<rows.Count?rows[i]:null,p=>Expand(p),rules,archive,()=>Planner);
             list.ColumnHeaderMouseClick+=(s,e)=>{
                 if(e.Button!=MouseButtons.Left)return;
                 if(e.ColumnIndex==sort&&!descending){sort=-1;descending=true;}
                 else{descending=e.ColumnIndex!=sort;sort=e.ColumnIndex;}
                 Order();
             };
-            list.CellMouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Open(e.RowIndex);};
             list.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&list.CurrentCell!=null){e.Handled=true;Open(list.CurrentCell.RowIndex);}};
             stamp=Place(Ui.Label(Lang.T("Обновление каждые 10 секунд","Refresh every 10 seconds"),9,Style.Muted),17,354,596,31,bl|br);
             Place(Ui.Button(Lang.T("Журнал","Log"),log),17,393,94,36,bl);
@@ -315,26 +393,37 @@ namespace CpuWatch {
             Place(Ui.Button(Lang.T("В трей","To tray"),hide),362,393,91,36,br);
             Place(Ui.Button(Lang.T("Подробнее  →","Details  →"),()=>Expand(null),true),462,393,151,36,br);
         }
-        void Open(int i){if(i>=0&&i<rows.Count)Expand(rows[i]);}
+        void Open(int i){if(i>=0&&i<rows.Count&&!tree.Toggle(rows[i]))Expand(rows[i]);}
         double Value(Entry p){
+            var group=p as ProcessGroup;
+            if(group!=null){
+                if(sort==FlagColumn)return group.Alert==null?0:group.Alert.Priority;
+                if(sort==4)return group.Cores;
+                if(sort==5)return group.Seconds;
+            }
+            if(sort==FlagColumn){Incident mark;return markers.TryGetValue(p.Pid,out mark)?mark.Priority:0;}
             Load l;history.TryGetValue(p.Key,out l);
             switch(sort){case 1:return p.Pid;case 2:case 3:return p.V[sort-2];case 4:return l==null?-1:l.Cores;case 5:return l==null?-1:l.Seconds;default:return LoadColors.Peak(p);}
         }
+        IEnumerable<Instance> SortRows(IEnumerable<Instance> items){
+            if(sort==0)return descending?items.OrderByDescending(x=>x.Name):items.OrderBy(x=>x.Name);
+            return (descending?items.OrderByDescending(x=>Value((Entry)x)):items.OrderBy(x=>Value((Entry)x))).ThenBy(x=>x.Name);
+        }
         void Order(){
-            if(sort==0)rows=(descending?rows.OrderByDescending(x=>x.Name):rows.OrderBy(x=>x.Name)).ToList();
-            else rows=(descending?rows.OrderByDescending(Value):rows.OrderBy(Value)).ThenBy(x=>x.Name).ToList();
+            rows=tree.Build(sourceRows,SortRows,history,markers).Cast<Entry>().ToList();
             if(list.RowCount!=rows.Count)list.RowCount=rows.Count;
             foreach(DataGridViewColumn c in list.Columns)c.HeaderCell.SortGlyphDirection=c.Index!=sort?SortOrder.None:descending?SortOrder.Descending:SortOrder.Ascending;
             list.ClearSelection();list.Invalidate();
         }
         public void Failed(string text){status.Text=text;status.ForeColor=Style.Warn;}
-        public void UpdateFrame(Frame frame,Snapshot snap,string message){
+        public void UpdateFrame(Frame frame,Snapshot snap,string message,Dictionary<int,Incident> flags=null){
+            markers=flags??new Dictionary<int,Incident>();
             cpu.Set(frame.T,frame.V[0]);gpu.Set(frame.T,frame.V[1]);
             int active=snap.Rows.Count(x=>x.Alerted);
-            status.Text=message!=""?message:active>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+active:frame.V[0]<0?Lang.T("Собираю первый интервал · 10 секунд","Collecting first sample · 10 seconds"):Lang.T("Двойной щелчок → график","Double-click → graph");
+            status.Text=message!=""?message:active>0?"CPU ! "+active:frame.V[0]<0?"…":Lang.T("Процессы","Processes");
             status.ForeColor=message!=""||active>0?Style.Warn:Style.Muted;
-            stamp.Text=Frame.Local(frame.T).ToString("HH:mm:ss")+"   ·   "+frame.Rows.Count+Lang.T(" процессов   ·   ОЗУ "," processes   ·   RAM ")+Style.Format(frame.V[2],2)+"   ·   VRAM "+Style.Format(frame.V[3],3);
-            rows=frame.Rows;history=snap.Rows.ToDictionary(x=>x.Process.Key);Order();
+            stamp.Text=Frame.Local(frame.T).ToString("HH:mm:ss")+"   ·   "+frame.Rows.Count+Lang.T(" процессов   ·   RAM "," processes   ·   RAM ")+Style.Format(frame.V[2],2)+"   ·   VRAM "+Style.Format(frame.V[3],3);
+            sourceRows=frame.Rows;history=snap.Rows.ToDictionary(x=>x.Process.Key);Order();
         }
     }
     static class Flex {
@@ -342,7 +431,7 @@ namespace CpuWatch {
         public static void History(Dashboard d,float scale,Control chart,DataGridView grid,Control title){
             var initial=d.Size;
             var rects=d.Controls.Cast<Control>().ToDictionary(c=>c,c=>c.Bounds);
-            d.MinimumSize=new Size((int)(1000*scale),(int)(580*scale));
+            d.MinimumSize=new Size((int)(1000*scale),(int)(510*scale));
             d.SizeChanged+=(s,e)=>{
                 if(d.IsDisposed||d.Width<=0||d.Height<=0)return;
                 d.SuspendLayout();
@@ -353,14 +442,28 @@ namespace CpuWatch {
                         if(c==chart){r.Width+=dw;r.Height+=dy;}
                         else if(c==grid){r.Y+=dy;r.Width+=dw;r.Height+=dh-dy;}
                         else if(y<45){
-                            if(c==title)r.Width+=dw;else if(x>400)r.X+=dw;
+                            if(d.Integrated&&c==title){r.X=(int)(18*scale);r.Width=(int)(540*scale)+dw;}
+                            else if(c==title)r.Width+=dw;
+                            else if(x>400)r.X+=dw;
+                            if(d.Integrated&&x==574)r.X=(int)(570*scale)+dw;
                         }else if(y<156){
                             int start=(int)(dw*(x-18)/1186.0);
                             int end=(int)(dw*(x+r.Width/scale-18)/1186.0);
                             r.X+=start;r.Width+=end-start;
+                            if(dw<0&&y>125){
+                                // Preserve space for Yesterday and both navigation arrows.
+                                var xp=new[]{18,99,180,261,342,423,506,606,650,697,831};
+                                var old=new[]{18,114,210,306,402,498,608,714,766,826,1010};
+                                int i=Array.FindIndex(old,n=>Math.Abs(n-x)<=1);
+                                if(i>=0){
+                                    int left=(int)Math.Round(xp[i]*d.Width/1000.0);
+                                    int right=(int)Math.Round((i==10?987:xp[i+1])*d.Width/1000.0);
+                                    r.X=left;r.Width=right-left-(int)(4*scale);
+                                }
+                            }
                         }else if(y<400){
                             r.Y+=dy;
-                            if(y<360||x==448)r.Width+=dw;
+                            if(y<360||x==657)r.Width+=dw;
                             else if(x>700)r.X+=dw;
                         }else{
                             r.Y+=dh;if(x<50)r.Width+=dw;else r.X+=dw;
@@ -389,29 +492,36 @@ namespace CpuWatch {
             form.MinimumSize=new Size(Math.Min(limits.Width-16,original.Width+frame.Width),Math.Min(limits.Height-16,original.Height+frame.Height));
             form.ClientSizeChanged+=(s,e)=>{
                 if(form.WindowState==FormWindowState.Minimized||form.IsDisposed)return;
-                int dw=Math.Max(0,form.ClientSize.Width-original.Width),dh=Math.Max(0,form.ClientSize.Height-original.Height);
-                int left=(int)(dw*.31);
+                int dw=form.ClientSize.Width-original.Width,dh=form.ClientSize.Height-original.Height;
+                if(form.TopLevel){dw=Math.Max(0,dw);dh=Math.Max(0,dh);}
+                int leftDelta=Math.Min(0,dw/2);
+                int headerDelta=Math.Min(0,dh/3);
                 form.SuspendLayout();
                 try{
                     foreach(var pair in initial){
                         var c=pair.Key;var r=pair.Value;
                         int x=(int)Math.Round(r.X/scale),y=(int)Math.Round(r.Y/scale);
                         if(center){
-                            if(y<55){if(x>=480)r.X+=dw;}
+                            if(y<55){
+                                if(x>=480)r.X+=dw;
+                                else if(!form.TopLevel&&c is Label&&x>150){r.X=(int)(18*scale);r.Width+=(int)(170*scale)+Math.Min(0,dw);}
+                            }
                             else if(y<132){
                                 int idx=(int)Math.Round((x-18)/292.0);
                                 r.X+=idx*dw/4;r.Width+=(idx+1)*dw/4-idx*dw/4;
                                 foreach(Control card in c.Controls)card.Width=r.Width-(int)(20*scale);
                             }else if(y>670){r.Y+=dh;if(x>720)r.X+=dw;else r.Width+=dw;}
                             else if(x<462){
-                                if(c is ListBox){r.Width+=left;r.Height+=dh;}
-                                else if(c is TextBox)r.Width+=left;
-                                else if(x>400)r.X+=left;
+                                if(c is ListBox){r.Height+=dh;r.Width+=leftDelta;}
+                                else if(c is TextBox)r.Width+=leftDelta;
+                                else if(c is Button)r.X+=leftDelta;
                             }else{
-                                r.X+=left;
-                                if(!(c is Button))r.Width+=dw-left;
+                                r.X+=leftDelta;
+                                if(!(c is Button))r.Width+=dw-leftDelta;
                                 // Keep the diagnostics chart and its controls together. Only the list grows vertically.
-                                if(c is ListBox)r.Height+=dh;
+                                if(y>310&&y<410)r.Height+=headerDelta;
+                                if(y>=410&&y<520)r.Y+=headerDelta;
+                                if(c is ListBox)r.Height+=dh-headerDelta;
                                 else if(y>520)r.Y+=dh;
                             }
                         }else{

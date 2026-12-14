@@ -15,11 +15,16 @@ namespace CpuWatch {
         readonly ManagementEventWatcher stopped=new ManagementEventWatcher("SELECT * FROM Win32_ProcessStopTrace");
         public void Start(Action<long,int,string,bool> emit){
             Action<EventArrivedEventArgs,bool> send=(e,start)=>{
+                ManagementBaseObject record=e.NewEvent;
+                if(record==null)return;
                 try{
-                    var r=e.NewEvent;
-                    long ms=(Convert.ToInt64(r["TIME_CREATED"])-116444736000000000L)/10000;
-                    emit(ms,Convert.ToInt32(r["ProcessID"]),Convert.ToString(r["ProcessName"]),start);
+                    long ms=(Convert.ToInt64(record["TIME_CREATED"])-116444736000000000L)/10000;
+                    emit(ms,Convert.ToInt32(record["ProcessID"]),Convert.ToString(record["ProcessName"]),start);
                 }catch(Exception){}
+                finally{
+                    // Call the concrete Dispose to release the native WMI event immediately.
+                    record.Dispose();
+                }
             };
             started.EventArrived+=(o,e)=>send(e,true);
             stopped.EventArrived+=(o,e)=>send(e,false);

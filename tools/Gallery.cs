@@ -31,7 +31,7 @@ namespace CpuWatch {
             Verify(c);
         }
         static void Verify(Control c){
-            if(Lang.English&&c.Visible&&System.Text.RegularExpressions.Regex.IsMatch(c.Text,"[а-яА-ЯёЁ]"))throw new Exception(c.Text);
+            if(Lang.Code!="ru"&&c.Visible&&System.Text.RegularExpressions.Regex.IsMatch(c.Text,"[а-яА-ЯёЁ]"))throw new Exception(c.Text);
             foreach(Control child in c.Controls)Verify(child);
         }
         static void Show(Form form){
@@ -58,14 +58,14 @@ namespace CpuWatch {
             while(DateTime.UtcNow<until){Thread.Sleep(15);Application.DoEvents();}
         }
         static Evidence Demo(long t){
-            var d=new Evidence{From=t-7*86400,To=t};
+            var d=new Evidence{From=t-86400+1,To=t};
             Action<string,string,int,string,int> add=(type,name,id,note,age)=>d.All.Add(new Signal{Type=type,Subject=name,Source="Windows",Id=id,Note=note,Time=t-age});
-            foreach(int age in new[]{90,155,211,268,305,21800,29000,75200,219500,219600,438200})add(Lang.T("Падения","Crashes"),"FrameStudio.exe",1000,Lang.T("Модуль ","Module ")+"RenderCore.dll"+Lang.T(" · код "," · code ")+"0xc0000005",age);
+            foreach(int age in new[]{90,155,211,268,305,21800,29000,75200,80500,80600,83800})add(Lang.T("Падения","Crashes"),"FrameStudio.exe",1000,Lang.T("Модуль ","Module ")+"RenderCore.dll"+Lang.T(" · код "," · code ")+"0xc0000005",age);
             foreach(int age in new[]{281,550,580,920})add(Lang.T("Службы","Services"),"Preview Service",7034,Lang.T("Неожиданное завершение службы","Unexpected service exit"),age);
             foreach(int age in new[]{329,4000})add(Lang.T("Зависания","Hangs"),"StudioHost.exe",1002,Lang.T("Приложение перестало отвечать","App stopped responding"),age);
             add(Lang.T("Система","System"),"Display",4101,Lang.T("Видеодрайвер восстановлен","Display driver recovered"),418);
             add(Lang.T("Нагрузка","Load"),"RenderQueue.exe",0,Lang.T("Порог CPU превышен 5 минут","CPU threshold exceeded for 5 minutes"),213);
-            add(Lang.T("Метки","Markers"),Lang.T("Был фриз","Mark freeze"),0,"CPU Watch",105);
+            d.All.Add(new Signal{Id=1002,Time=t-105,Subject="Studio.exe",Source="Application Hang",Type=Lang.T("Зависания","Hangs"),Note=Lang.T("Приложение перестало отвечать","App stopped responding")});
             var issue=Evidence.Growth(new Entry{Name="PreviewCache.exe",Pid=7020},8,Enumerable.Range(0,120).Select(i=>new Dot(t-1200+i*10,128000+i*3200)).ToList());
             if(issue!=null)d.All.Add(issue);
             d.Group();return d;

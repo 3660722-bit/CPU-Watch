@@ -8,6 +8,8 @@ namespace CpuWatch {
     sealed partial class CoreMap {
         readonly Dictionary<CoreInfo,string> gpuTips=new Dictionary<CoreInfo,string>();
         static readonly Color Violet=Color.FromArgb(192,160,255);
+        static readonly Color PerformanceEdge=Color.FromArgb(255,220,135);
+        static readonly Color EfficiencyEdge=Color.FromArgb(100,182,248);
         int Split(int width){
             int budget=cards.Length==0?width:Math.Max(0,Math.Min(width-S(234),width*54/100));
             int cols=1;
@@ -52,9 +54,11 @@ namespace CpuWatch {
             if(!r.IntersectsWith(ClientRectangle)||r.Width<1||r.Height<1)return;
             bool horizontal=video&&r.Width>=S(100);
             var ink=c.Load<0?Style.Muted:c.Load<24?Style.Ink:Style.Bg;
-            Color accent=video?Violet:Style.Mint;
+            Color outline=video?Color.FromArgb(55,Violet):
+                c.Kind=="P"?PerformanceEdge:c.Kind=="E"?EfficiencyEdge:Color.FromArgb(55,Style.Mint);
             using(var brush=new SolidBrush(video&&c.Load==0?Color.FromArgb(43,44,71):Heat(c.Load)))g.FillRectangle(brush,r);
-            using(var edge=new Pen(c==hover?Color.White:Color.FromArgb(55,accent)))
+            // Cell dimensions scale with DPI, the outline stays one device pixel.
+            using(var edge=new Pen(c==hover?Color.White:outline,1f))
                 g.DrawRectangle(edge,r.X,r.Y,r.Width-1,r.Height-1);
             string value=c.Load<0?"—":c.Load.ToString("0")+"%";
             var label=c.Load<5?(video?Violet:Style.Muted):ink;
@@ -96,8 +100,8 @@ namespace CpuWatch {
             PaintText(g,"GPU "+(index+1)+"  "+name,modelFont,new Rectangle(x,r.Y+S(5),width,S(24)),Violet,TextFormatFlags.Left);
             var sensors=new List<string>();
             if(card.Celsius>0)sensors.Add(card.Celsius+" °C");
-            if(card.MHz>0)sensors.Add(card.MHz+Lang.T(" МГц"," MHz"));
-            if(card.Watts>0)sensors.Add(card.Watts.ToString("0.#")+Lang.T(" Вт"," W"));
+            if(card.MHz>0)sensors.Add(card.MHz+" MHz");
+            if(card.Watts>0)sensors.Add(card.Watts.ToString("0.#")+" W");
             int y=r.Y+S(30),h=r.Bottom-y-S(sensors.Count>0?60:41);
             var blocks=card.Engines;
             int rows=blocks.Length>2?2:1,seen=0;

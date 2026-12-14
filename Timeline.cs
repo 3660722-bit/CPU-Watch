@@ -10,16 +10,19 @@ namespace CpuWatch {
     static class Style {
         static Style(){}
         public static Color Bg=Color.FromArgb(13,20,31),Panel=Color.FromArgb(21,32,48),Line=Color.FromArgb(46,64,83),Ink=Color.FromArgb(230,238,246),Muted=Color.FromArgb(157,178,201),Mint=Color.FromArgb(94,231,201),Warn=Color.FromArgb(255,186,109);
+        public static Color PriorityColor(int priority){
+            return priority>=4?Color.FromArgb(255,112,121):priority==3?Color.FromArgb(255,217,94):priority>0?Color.FromArgb(101,193,255):Muted;
+        }
         public static Color[] Tones={Mint,Color.FromArgb(176,155,255),Color.FromArgb(99,190,255),Warn,Color.FromArgb(250,149,195),Color.FromArgb(156,219,116),Color.FromArgb(255,145,122),Color.FromArgb(255,222,121),Color.FromArgb(128,200,236),Color.FromArgb(247,165,255)};
-        public static string[] Titles={"CPU","GPU",Lang.T("ОЗУ","RAM"),"VRAM",Lang.T("Общая GPU","Shared GPU"),Lang.T("Чтение","Read"),Lang.T("Запись","Write"),Lang.T("Потоки","Threads"),Lang.T("Своя ОЗУ","Private RAM"),Lang.T("Дескрипторы","Handles")};
-        public static string[] Help={Lang.T("Доля всех логических ядер","Share of all logical processors"),Lang.T("Самый загруженный движок GPU на всех адаптерах","Busiest GPU engine across all adapters"),Lang.T("Рабочий набор процесса. Для системы — вся занятая физическая память","Process working set or total physical memory in use for the system"),Lang.T("Выделенная видеопамять по процессам","Dedicated video memory by process"),Lang.T("Оперативная память, используемая GPU","System memory used by the GPU"),Lang.T("Чтение через все устройства, включая файлы и сеть","Reads across devices including files and network"),Lang.T("Запись через все устройства, включая файлы и сеть","Writes across devices including files and network"),Lang.T("Число потоков","Thread count"),Lang.T("Частный рабочий набор в физической памяти","Private working set in physical memory"),Lang.T("Открытые дескрипторы объектов Windows. Устойчивый рост может требовать проверки.","Open Windows object handles. Sustained growth may need investigation.")};
+        public static string[] Titles={"CPU","GPU","RAM","VRAM","Shared GPU","Read","Write","Threads","Private RAM","Handles"};
+        public static string[] Help={Lang.T("Доля всех логических ядер","Share of all logical processors"),Lang.T("Самый загруженный движок GPU на всех адаптерах","Busiest GPU engine across all adapters"),Lang.T("Рабочий набор процесса. Для системы — вся занятая физическая память","Process working set or total physical memory in use for the system"),Lang.T("Итог по видеокартам. Процессы могут использовать общие буферы. Прочерк означает, что надёжных данных нет.","Total from GPU adapters. Processes may share allocations. A dash means no reliable reading."),Lang.T("Оперативная память, используемая GPU","System memory used by the GPU"),Lang.T("Чтение через все устройства, включая файлы и сеть","Reads across devices including files and network"),Lang.T("Запись через все устройства, включая файлы и сеть","Writes across devices including files and network"),Lang.T("Число потоков","Thread count"),Lang.T("Частный рабочий набор в физической памяти","Private working set in physical memory"),Lang.T("Открытые дескрипторы объектов Windows. Устойчивый рост может требовать проверки.","Open Windows object handles. Sustained growth may need investigation.")};
         public static string Format(long v,int i){
             if(v<0)return "—";
             if(i<2)return (v/100.0).ToString("0.##")+"%";
             if(i==7||i==9)return v.ToString();
             bool io=i==5||i==6;double k=io?v/1024.0:v;
-            string s=k>=1048576?(k/1048576).ToString("0.00")+Lang.T(" ГБ"," GB"):k>=1024?(k/1024).ToString("0.#")+Lang.T(" МБ"," MB"):k>=1?k.ToString("0")+Lang.T(" КБ"," KB"):v+Lang.T(" Б"," B");
-            return s+(io?Lang.T("/с","/s"):"");
+            string s=k>=1048576?(k/1048576).ToString("0.00")+" GB":k>=1024?(k/1024).ToString("0.#")+" MB":k>=1?k.ToString("0")+" KB":v+" B";
+            return s+(io?"/s":"");
         }
     }
     sealed class Timeline:Control {
@@ -91,8 +94,8 @@ namespace CpuWatch {
             }
         }
         string Axis(long value){
-            if(minimum>0&&Metric!=7&&Metric!=9&&(maximum-minimum)<4096)return value.ToString()+Lang.T(" КБ"," KB");
-            if(minimum>0&&Metric!=7&&Metric!=9&&(maximum-minimum)<65536)return (value/1024.0).ToString("0.0")+Lang.T(" МБ"," MB");
+            if(minimum>0&&Metric!=7&&Metric!=9&&(maximum-minimum)<4096)return value.ToString()+" KB";
+            if(minimum>0&&Metric!=7&&Metric!=9&&(maximum-minimum)<65536)return (value/1024.0).ToString("0.0")+" MB";
             return Style.Format(value,Metric);
         }
         protected override void OnPaint(PaintEventArgs e){
