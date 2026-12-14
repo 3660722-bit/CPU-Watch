@@ -12,17 +12,63 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace CpuWatch {
-    // Win64 SDK layout (evntrace.h and evntcons.h). The provider's send/receive
-    // payload starts with two ULONGs: PID and size. Nothing else is read.
-    sealed class NetworkMeasure {
-        static readonly Guid Provider=new Guid("7dd42a49-5329-4832-8dfd-43d979153a88");
-        delegate void Handler(IntPtr record);
+    // Win64 SDK layout (evntrace.h and evntcons.h). The callback is rooted
+    // until ProcessTrace has drained and the consumer is closed.
+    static class TraceSession {
+        internal delegate void Handler(IntPtr record);
         [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]static extern uint StartTraceW(out ulong handle,string name,IntPtr properties);
         [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]static extern uint ControlTraceW(ulong handle,string name,IntPtr properties,uint op);
         [DllImport("advapi32.dll")]static extern uint EnableTraceEx2(ulong handle,ref Guid id,uint control,byte level,ulong any,ulong all,uint timeout,IntPtr extra);
-        [DllImport("advapi32.dll")]static extern ulong OpenTraceW(IntPtr logfile);
+        [DllImport("advapi32.dll",SetLastError=true)]static extern ulong OpenTraceW(IntPtr logfile);
         [DllImport("advapi32.dll")]static extern uint ProcessTrace(ulong[] handles,uint count,IntPtr begin,IntPtr end);
         [DllImport("advapi32.dll")]static extern uint CloseTrace(ulong handle);
+        static IntPtr Buffer(int n){var p=Marshal.AllocHGlobal(n);Marshal.Copy(new byte[n],0,p,n);return p;}
+        internal static int Record(string name,Guid provider,Handler callback,int milliseconds,Action<long> begin=null){
+            var props=Buffer(1024);var log=Buffer(448);var label=Marshal.StringToHGlobalUni(name);
+            bool switches=provider==Guid.Empty;
+            ulong controller=0,consumer=ulong.MaxValue;bool started=false;
+            Task<uint> processing=null;
+            try{
+                Marshal.WriteInt32(props,0,1024);Marshal.WriteInt32(props,40,1);Marshal.WriteInt32(props,44,0x20000);
+                Marshal.WriteInt32(props,48,64);Marshal.WriteInt32(props,64,switches?0x02000100:0x100);Marshal.WriteInt32(props,68,1);
+                Marshal.WriteInt32(props,116,120);
+                if(switches){
+                    // Private session name and GUID. Never take over another kernel logger.
+                    Marshal.Copy(Guid.NewGuid().ToByteArray(),0,IntPtr.Add(props,24),16);
+                    Marshal.WriteInt32(props,72,0x10); // EVENT_TRACE_FLAG_CSWITCH
+                }
+                uint code=StartTraceW(out controller,name,props);if(code!=0)return -(int)code;
+                started=true;
+                Marshal.WriteIntPtr(log,8,label);Marshal.WriteInt32(log,28,switches?0x10001100:0x10000100); // raw QPC for CSwitch
+                Marshal.WriteIntPtr(log,424,Marshal.GetFunctionPointerForDelegate(callback));
+                consumer=OpenTraceW(log);if(consumer==ulong.MaxValue)return -Math.Max(1,Marshal.GetLastWin32Error());
+                if(!switches){
+                    code=EnableTraceEx2(controller,ref provider,1,5,0,0,3000,IntPtr.Zero);
+                    if(code!=0)return -(int)code;
+                }
+                if(begin!=null)begin(Stopwatch.GetTimestamp());
+                processing=Task.Run(()=>ProcessTrace(new ulong[]{consumer},1,IntPtr.Zero,IntPtr.Zero));
+                bool early=processing.Wait(milliseconds);
+                code=ControlTraceW(controller,null,props,1);started=code!=0;
+                if(started)return -(int)code;
+                if(!processing.Wait(5000))return -1460;
+                if(processing.Result!=0)return -(int)processing.Result;
+                if(early)return -995;
+                return Marshal.ReadInt32(props,88)+Marshal.ReadInt32(props,100);
+            }finally{
+                if(started)ControlTraceW(controller,null,props,1);
+                if(consumer!=ulong.MaxValue)CloseTrace(consumer);
+                if(processing!=null)processing.Wait();
+                GC.KeepAlive(callback);
+                Marshal.FreeHGlobal(props);Marshal.FreeHGlobal(log);Marshal.FreeHGlobal(label);
+            }
+        }
+    }
+
+    // The provider's send/receive
+    // payload starts with two ULONGs: PID and size. Nothing else is read.
+    sealed class NetworkMeasure {
+        static readonly Guid Provider=new Guid("7dd42a49-5329-4832-8dfd-43d979153a88");
         readonly Dictionary<int,long[]> totals=new Dictionary<int,long[]>();
         internal static int Direction(int eventId){
             switch(eventId){case 10:case 26:case 42:case 58:return 1;case 11:case 27:case 43:case 59:return 0;default:return -1;}
@@ -40,38 +86,6 @@ namespace CpuWatch {
             }
             pair[direction]+=length;
         }
-        static IntPtr Buffer(int n){var p=Marshal.AllocHGlobal(n);Marshal.Copy(new byte[n],0,p,n);return p;}
-        int Record(string name){
-            var props=Buffer(1024);var log=Buffer(448);var label=Marshal.StringToHGlobalUni(name);
-            var callback=new Handler(Count);
-            ulong controller=0,consumer=ulong.MaxValue;bool started=false;
-            Task<uint> processing=null;
-            try{
-                Marshal.WriteInt32(props,0,1024);Marshal.WriteInt32(props,40,1);Marshal.WriteInt32(props,44,0x20000);
-                Marshal.WriteInt32(props,48,64);Marshal.WriteInt32(props,64,0x100);Marshal.WriteInt32(props,68,1);
-                Marshal.WriteInt32(props,116,120);
-                uint code=StartTraceW(out controller,name,props);if(code!=0)return -(int)code;
-                started=true;
-                Marshal.WriteIntPtr(log,8,label);Marshal.WriteInt32(log,28,0x10000100);
-                Marshal.WriteIntPtr(log,424,Marshal.GetFunctionPointerForDelegate(callback));
-                consumer=OpenTraceW(log);if(consumer==ulong.MaxValue)return -1;
-                var id=Provider;
-                code=EnableTraceEx2(controller,ref id,1,5,0,0,3000,IntPtr.Zero);
-                if(code!=0)return -(int)code;
-                processing=Task.Run(()=>ProcessTrace(new ulong[]{consumer},1,IntPtr.Zero,IntPtr.Zero));
-                bool early=processing.Wait(60000);
-                code=ControlTraceW(controller,null,props,1);started=code!=0;
-                if(early||started)return -2;
-                if(!processing.Wait(5000)||processing.Result!=0)return -3;
-                return Marshal.ReadInt32(props,88);
-            }finally{
-                if(started)ControlTraceW(controller,null,props,1);
-                if(consumer!=ulong.MaxValue)CloseTrace(consumer);
-                if(processing!=null)processing.Wait();
-                GC.KeepAlive(callback);
-                Marshal.FreeHGlobal(props);Marshal.FreeHGlobal(log);Marshal.FreeHGlobal(label);
-            }
-        }
         public static void Collect(string token){
             Guid g;if(!Guid.TryParseExact(token,"N",out g))return;
             try{
@@ -79,7 +93,7 @@ namespace CpuWatch {
                     client.Connect(4000);
                     using(var w=new BinaryWriter(client)){
                         var net=new NetworkMeasure();
-                        int lost=net.Record("CPUWatch-"+token);
+                        int lost=TraceSession.Record("CPUWatch-"+token,Provider,net.Count,60000);
                         w.Write(lost);w.Write(net.totals.Count);
                         foreach(var kv in net.totals){w.Write(kv.Key);w.Write(kv.Value[0]);w.Write(kv.Value[1]);}
                     }

@@ -79,6 +79,11 @@ namespace CpuWatch {
             }
             return items.ToArray();
         }
+        internal static int[] Processors(int number){
+            if(GetActiveProcessorGroupCount()!=1||number<0)return null;
+            var core=Masks(0).ElementAtOrDefault(number);
+            return core==null?null:core.Threads.ToArray();
+        }
         public struct Counter {
             public long Time,Idle,Total;
             public Counter(long time,long idle){Time=Total=time;Idle=idle;}
@@ -351,13 +356,23 @@ namespace CpuWatch {
             PaintText(g,"100%",small,new Rectangle(w-S(43),top,S(42),line),Style.Muted,TextFormatFlags.Left);
         }
         protected override void OnScroll(ScrollEventArgs e){base.OnScroll(e);Invalidate();}
+        protected override void OnMouseUp(MouseEventArgs e){
+            base.OnMouseUp(e);
+            if(e.Button!=MouseButtons.Right)return;
+            var hit=targets.FirstOrDefault(pair=>pair.Key.Contains(e.Location)).Value;
+            if(hit==null||gpuTips.ContainsKey(hit))return;
+            tip.Hide(this);
+            using(var window=new CoreActivity(hit.Label,logical?-1:hit.Number,false))
+                window.ShowDialog(FindForm());
+        }
         protected override void OnMouseMove(MouseEventArgs e){
             base.OnMouseMove(e);
             var c=targets.FirstOrDefault(pair=>pair.Key.Contains(e.Location)).Value;
             if(c==hover)return;
             hover=c;Invalidate();
             tip.SetToolTip(this,c==null?null:(gpuTips.ContainsKey(c)?gpuTips[c]:(logical?Lang.T("Логический CPU ","Logical CPU "):Lang.T("Ядро ","Core "))+c.Label+Lang.T(" · потоков "," · threads ")+c.Threads.Length)+
-                (c.Load<0?Lang.T(" · ожидаю замер"," · waiting for sample"):" · "+c.Load.ToString("0.0")+Lang.T("% за ","% over ")+c.Seconds.ToString("0")+Lang.T(" с"," s")));
+                (c.Load<0?Lang.T(" · ожидаю замер"," · waiting for sample"):" · "+c.Load.ToString("0.0")+Lang.T("% за ","% over ")+c.Seconds.ToString("0")+Lang.T(" с"," s"))+
+                (gpuTips.ContainsKey(c)?"":Lang.T("\nПКМ · кто загружает ядро?","\nRight-click · which processes are using this core?")));
         }
         protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=null;Invalidate();}
         protected override void Dispose(bool disposing){

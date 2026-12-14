@@ -4,7 +4,7 @@
 
 Click a spike from yesterday to see which processes were running, how much CPU, GPU and RAM they used, and what Windows logged around that time. CPU Watch keeps up to **30 days of history on your PC**, including processes that have already exited.
 
-[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.1/CPU-Watch-2.4.1-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.2/CPU-Watch-2.4.2-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 ## Two busy cores. Six waiting. Can Windows spread the work?
 
@@ -30,7 +30,11 @@ These are individual observations from development. A warning gives you a proces
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
 
-## CPU Watch 2.4.1
+## CPU Watch 2.4.2
+
+**Right-click a CPU core** in Compact and choose **Measure 5 s**. The portable edition asks for administrator access for a separate sampling window. Processes are ranked by their share of the selected core, with a separate row for each PID. On SMT cores the percentage covers all sibling logical processors. Idle time and intervals without a reliable thread match are shown separately. This is a fresh sample. Interrupts can affect the figures. A single Windows processor group and a known core layout are required.
+
+**Restart…** in Anomalies checks that the selected process is still the same instance. Review the target and confirm before it takes action. For a supported service, the prompt identifies the service being restarted.
 
 ![Compact monitor with optional automatic core optimization, sample data](media/en/compact.png)
 

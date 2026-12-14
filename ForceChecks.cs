@@ -25,6 +25,22 @@ namespace CpuWatch {
                 Application.DoEvents();Thread.Sleep(20);
             }
         }
+        static void Shortcut(Archive db,Instance row,string dir){
+            long t=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var data=new Evidence{From=t-86400,To=t};
+            data.All.Add(new Signal{Subject=row.Name+".exe",Pid=row.Pid,Born=row.Born,Time=t,Stop=t,
+                Source="CPU Watch",Type=Lang.T("Запуски","Starts"),Note="Test"});
+            data.Group();
+            using(var w=new Center(dir,db,p=>{}){SampleEvidence=()=>data,StartPosition=FormStartPosition.Manual,Location=new Point(-5000,0)}){
+                w.Show();
+                var restart=(Button)w.Controls["restartProcess"];
+                WaitFor(()=>w.Loaded&&restart.Enabled);
+                Check(!w.Controls.OfType<Button>().Any(b=>b!=restart&&b.Visible&&restart.Bounds.IntersectsWith(b.Bounds)),"diagnostic restart layout");
+                w.Controls.OfType<ListBox>().OrderBy(c=>c.Left).Last().SelectedIndex=-1;
+                Check(!restart.Enabled,"clearing selection invalidates restart");
+                w.Close();
+            }
+        }
         static void Review(Archive db,Instance row,string dir,string tag,bool normal){
             using(var screen=new HandleReview(db,row){StartPosition=FormStartPosition.Manual,Location=new Point(-5000,0)}){
                 screen.Show();
@@ -71,6 +87,7 @@ namespace CpuWatch {
                               ForceStop.Resolve(new Instance{Pid=a.Id,Name="WrongName",Born=first.Born})==null,"wrong birth or name rejected");
                         var question=action.Question();
                         Check(question.Contains("PID "+a.Id)&&question.Contains(Application.ExecutablePath)&&question.Contains("без сохранения"),"exact target and warning");
+                        Shortcut(db,first,args[0]);
                         Review(db,first,args[0],"app-ru",true);
                         Lang.Init(new[]{"--en"});
                         Review(db,first,args[0],"app-en",true);

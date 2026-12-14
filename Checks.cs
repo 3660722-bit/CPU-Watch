@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Runtime.InteropServices;
 namespace CpuWatch{
  class Checks{
     static Detector detector=new Detector(24);
@@ -119,8 +120,40 @@ namespace CpuWatch{
             }else Console.WriteLine("Disk counters not available");
         }
     }
+    static void CoreUsageChecks(){
+        var start=new Dictionary<int,CoreSample.Owner>{
+            {4,new CoreSample.Owner{Pid=20,Born=1,Name="browser"}},
+            {6,new CoreSample.Owner{Pid=20,Born=2,Name="browser"}},
+            {7,new CoreSample.Owner{Pid=21,Born=3,Name="browser"}},
+            {8,new CoreSample.Owner{Pid=22,Born=4,Name="tool"}}};
+        var stop=new Dictionary<int,CoreSample.Owner>(start);
+        stop[8]=new CoreSample.Owner{Pid=22,Born=5,Name="tool"};
+        var record=Marshal.AllocHGlobal(128);
+        try{
+            // Replay the actual x64 EVENT_RECORD and Thread_V2/CSwitch field layout.
+            var trace=new CoreSample(new[]{1});trace.Begin(100,100);
+            Marshal.Copy(new byte[128],0,record,128);
+            Marshal.Copy(new Guid("3d6fa8d1-fe05-11d0-9dda-00c04fd7ba7c").ToByteArray(),0,IntPtr.Add(record,24),16);
+            Marshal.WriteByte(record,45,36);Marshal.WriteByte(record,80,1);
+            Marshal.WriteInt16(record,86,8);Marshal.WriteIntPtr(record,96,IntPtr.Add(record,112));
+            Marshal.WriteInt32(record,112,4);Marshal.WriteInt32(record,116,0);
+            Marshal.WriteInt64(record,16,123);trace.Count(record);
+            Check(trace.Finish(start,stop).Single().Ticks==77&&trace.Idle==23,"ETW Thread_V2 decode, old and new TID order");
+        }finally{Marshal.FreeHGlobal(record);}
+        var s=new CoreSample(new[]{1,3});s.Begin(100,100);
+        s.Switch(0,120,4,4);s.Switch(1,90,0,4);s.Switch(1,135,4,6);
+        s.Switch(1,170,6,8);s.Switch(1,210,8,4);s.Switch(3,145,0,7);
+        var rows=s.Finish(start,stop);
+        Check(rows.Count==2&&rows[0].Pid==20&&rows[0].Ticks==70&&rows[1].Pid==21&&rows[1].Ticks==55,"selected SMT siblings only, PID grouping and clipped boundaries");
+        Check(s.Total==200&&s.Idle==45&&s.Unknown==30,"idle and reused thread ID counted separately");
+        s=new CoreSample(new[]{0,1});s.Begin(0,100);s.Switch(0,10,0,4);s.Switch(0,90,6,0);
+        Check(s.Finish(start,stop).Count==0&&s.Unknown==180&&s.Idle==20,"missing switches and unobserved lanes stay unattributed");
+        using(var current=System.Diagnostics.Process.GetCurrentProcess())
+            Check(CoreSample.Threads().Values.Any(t=>t.Pid==current.Id&&t.Born>0&&t.Name.Equals(current.ProcessName+".exe",StringComparison.OrdinalIgnoreCase)),"live Win64 thread ownership");
+    }
     public static int Main(){
         try{
+        CoreUsageChecks();
         SmartRestartChecks();
         CriticalChecks();
         Tick(0);

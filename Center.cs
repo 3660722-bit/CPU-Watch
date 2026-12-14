@@ -58,7 +58,9 @@ namespace CpuWatch {
     sealed class Center:Form {
         readonly string folder;
         readonly Archive archive;
-        readonly Button refresh,report,peak,related,load;
+        readonly Button refresh,report,peak,related,load,restart;
+        ProcessControl restartPlan;
+        bool restarting;
         readonly Label status,headline,analysis,hint,when,details,caption,sub,summaryTitle,adviceTitle;
         readonly Panel summary;
         readonly Label[] totals=new Label[4];
@@ -181,7 +183,17 @@ namespace CpuWatch {
             related=Ui.Place(this,Ui.Button(Lang.T("Рядом ±2 мин","Nearby ±2 min"),()=>{
                 around=!around;FillRows(around?point:groupPoint);
             }),641,421,155,32);
-            caption=Ui.Place(this,Ui.Label("",9,Style.Muted),808,421,370,32);
+            restart=Ui.Place(this,Ui.Button(Lang.T("Перезапустить…","Restart…"),RestartSelected),802,421,155,32);
+            restart.Name="restartProcess";
+            restart.ForeColor=Style.Mint;
+            restart.Paint+=(s,e)=>{
+                if(restart.Enabled)return;
+                var bounds=Rectangle.Inflate(restart.ClientRectangle,-1,-1);
+                using(var brush=new SolidBrush(Style.Panel))e.Graphics.FillRectangle(brush,bounds);
+                TextRenderer.DrawText(e.Graphics,restart.Text,restart.Font,bounds,Style.Muted,
+                    TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+            };
+            caption=Ui.Place(this,Ui.Label("",9,Style.Muted),961,421,217,32);
             rows=Ui.Place(this,Box(25),480,460,698,142);rows.DrawItem+=DrawRow;rows.SelectedIndexChanged+=(s,e)=>{if(!setting)SelectSignal();};
             when=Ui.Place(this,Ui.Label("",10,Style.Mint,true),481,605,694,23);
             details=Ui.Place(this,Ui.Label("",9.5f,Style.Ink),481,629,694,48);
@@ -367,7 +379,27 @@ namespace CpuWatch {
             Write(e,si.Id==0?"—":si.Id.ToString(),code,0,description-code,h,Style.Muted);
             Write(e,around?si.Subject+" · "+si.Note:si.Note,description,0,Math.Max(1,w-description-8),h,Style.Ink);
         }
-        void Disable(){peak.Text=Lang.T("Пик за 5 минут","Peak in 5 min");peak.Enabled=related.Enabled=report.Enabled=load.Enabled=false;}
+        void SetRestart(ProcessControl plan){
+            restartPlan=plan;
+            restart.Enabled=!restarting&&plan!=null&&plan.CanRestart;
+            priorityTip.SetToolTip(restart,plan==null?"":plan.Label);
+        }
+        async void RestartSelected(){
+            var plan=restartPlan;
+            if(restarting||!Loaded||plan==null||!plan.CanRestart)return;
+            var question=plan.Question(true)+"\n\n"+plan.Target.Name+" · PID "+plan.Target.Pid;
+            if(MessageBox.Show(this,question,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2)!=DialogResult.Yes||plan!=restartPlan)return;
+            restarting=true;SetRestart(null);
+            try{
+                string result=await Task.Run(()=>plan.Execute(true));
+                if(!IsDisposed)MessageBox.Show(this,result,Text);
+            }finally{
+                restarting=false;
+                if(!IsDisposed&&Loaded)SelectSignal();
+            }
+        }
+        void Disable(){SetRestart(null);peak.Text=Lang.T("Пик за 5 минут","Peak in 5 min");peak.Enabled=related.Enabled=report.Enabled=load.Enabled=false;}
         static bool Handles(Signal s){return s!=null&&s.Metric==9&&s.Run!=null;}
         internal static bool CanReview(Signal s){return s!=null&&s.Type==Lang.T("Зависания","Hangs");}
         internal void Review(Signal selected){
@@ -425,6 +457,7 @@ namespace CpuWatch {
             return wanted;
         }
         async void Reload(){
+            generation++;SetRestart(null);
             if(token!=null)token.Cancel();
             token=new CancellationTokenSource();var cancel=token.Token;
             int range=RangeDays;
@@ -527,10 +560,11 @@ namespace CpuWatch {
             rows.SelectedIndex=index;rows.TopIndex=Math.Max(0,index-1);
             rows.EndUpdate();setting=false;
             related.Text=around?Lang.T("К группе","Back to group"):Lang.T("Рядом ±2 мин","Nearby ±2 min");
-            caption.Text=(around?Lang.T("Событий рядом   ","Nearby events   "):Lang.T("Всего в группе   ","Total in group   "))+visible.Count.ToString("N0");
+            caption.Text=(around?Lang.T("Рядом ","Nearby "):Lang.T("Всего ","Total "))+visible.Count.ToString("N0");
             SelectSignal();
         }
         async void SelectSignal(){
+            SetRestart(null);
             int i=rows.SelectedIndex;
             if(i<0||i>=visible.Count){
                 generation++;point=null;context=null;Disable();
@@ -550,17 +584,23 @@ namespace CpuWatch {
             when.Text=e.Clock+(around?"   ·   "+e.Subject:"")+(e.Pid>0?"   PID "+e.Pid:"")+"   ·   "+e.Source+(e.Id>0?"  #"+e.Id:"")+(e.Record>0?"  /  "+e.Record:"");
             details.Text=Lang.T("Ищу ближайшие замеры…","Finding nearby samples…");
             try{
-                string path=null;bool supportsReset=false;
+                string path=null;bool supportsReset=false;ProcessControl action=null;
                 var info=await Task.Run(()=>{
                     var dataAtTime=ContextData.Read(archive,e);
                     path=ProcessMenu.DiagnosticImage(target,target==e?dataAtTime.Closest:null);
+                    if(target==e&&job==generation&&e.MeasuredRun!=null){
+                        action=ProcessControl.Resolve(e.MeasuredRun);
+                        if(action!=null&&!String.Equals(Path.GetFileNameWithoutExtension(action.PathName),
+                            action.Target.Name,StringComparison.OrdinalIgnoreCase))action=null;
+                    }
                     if(Handles(target)&&SmartRestart.RazerCandidate(target.Run)){
-                        var service=ProcessControl.Resolve(target.Run);
+                        var service=target==e?action:ProcessControl.Resolve(target.Run);
                         supportsReset=service!=null&&service.SupportsSmartRestart();
                     }
                     return dataAtTime;
                 });
                 if(IsDisposed||job!=generation)return;
+                SetRestart(action);
                 autoReset.Tag=supportsReset?target.Subject:null;
                 autoReset.Visible=supportsReset;
                 if(supportsReset){

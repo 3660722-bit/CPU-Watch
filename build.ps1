@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $base = @('/nologo','/codepage:65001','/optimize+','/platform:x64','/r:Accessibility.dll','/r:System.Management.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll')
-$sources = @('Lang.cs','Spanish.cs','WorkspaceView.cs','ProcessRows.cs','AlertRules.cs','NotificationPage.cs','ProcessMenu.cs','Sampler.cs','Archive.cs','Telemetry.cs','Events.cs','Dashboard.cs','Timeline.cs','Incidents.cs','Diagnosis.cs','Balance.cs','WorkerPreference.cs','BalanceTrial.cs','HandleReview.cs','SmartRestart.cs','CriticalAlerts.cs','ProcessControl.cs','ForceStop.cs','Freeze.cs','ReportWindow.cs','Center.cs','SystemView.cs','NetworkMeasure.cs','CoreMap.cs','GpuReader.cs','ChipLayout.cs','Temperature.cs','Views.cs','WindowMemory.cs','Warnings.cs')
+$sources = @('Lang.cs','Spanish.cs','WorkspaceView.cs','ProcessRows.cs','AlertRules.cs','NotificationPage.cs','ProcessMenu.cs','Sampler.cs','Archive.cs','Telemetry.cs','Events.cs','Dashboard.cs','Timeline.cs','Incidents.cs','Diagnosis.cs','Balance.cs','WorkerPreference.cs','BalanceTrial.cs','HandleReview.cs','SmartRestart.cs','CriticalAlerts.cs','ProcessControl.cs','ForceStop.cs','Freeze.cs','ReportWindow.cs','Center.cs','SystemView.cs','NetworkMeasure.cs','CoreMap.cs','CoreActivity.cs','GpuReader.cs','ChipLayout.cs','Temperature.cs','Views.cs','WindowMemory.cs','Warnings.cs')
 & $csc @base /target:exe /out:Checks.exe @sources Checks.cs ArchiveChecks.cs
 if ($LASTEXITCODE) { throw 'Checks compilation failed' }
 & .\Checks.exe
@@ -28,6 +28,6 @@ if ($LASTEXITCODE) { throw 'CpuWatch compilation failed' }
 if($Store){
     $sdk=Get-ChildItem -Path (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\10.*\x64\makeappx.exe') | Sort-Object FullName -Descending | Select-Object -First 1
     if(!$sdk){throw 'Windows 10/11 SDK required'}
-    & $sdk.FullName pack /d $dir /p release\CPU-Watch-2.4.1-x64.msix /o
+    & $sdk.FullName pack /d $dir /p release\CPU-Watch-2.4.2-x64.msix /o
     if ($LASTEXITCODE) { throw 'MSIX creation failed' }
 }
