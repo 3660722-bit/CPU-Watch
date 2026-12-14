@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.4.0.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.1.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -231,7 +231,7 @@ namespace CpuWatch {
                 else if(form.WindowState!=lastState){lastState=form.WindowState;SaveWindow();}
             };
             form.ResumeLayout(true);
-            var menu=new ContextMenuStrip();
+            var menu=new ContextMenuStrip();DarkMenu.Apply(menu);
             menu.Items.Add(Lang.T("Открыть CPU Watch","Open CPU Watch"),null,(s,e)=>Show());
             menu.Items.Add(Lang.T("Балансировка","Balancing"),null,(s,e)=>OpenBalance());
             var undoHints=menu.Items.Add(Lang.T("Отменить балансировку","Undo balancing"),null,(s,e)=>planner.Undo());
@@ -241,6 +241,7 @@ namespace CpuWatch {
             menu.Items.Add(Lang.T("Журнал","Log"),null,(s,e)=>OpenLog());
             menu.Items.Add(new ToolStripSeparator());
             var langMenu=new ToolStripMenuItem(Lang.T("Язык","Language"));
+            DarkMenu.Apply(langMenu.DropDown);
             Lang.Choices(langMenu.DropDownItems,ChangeLanguage);
             menu.Items.Add(langMenu);
 #if STORE

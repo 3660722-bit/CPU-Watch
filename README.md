@@ -1,14 +1,36 @@
 # CPU Watch
 
-**Windows froze yesterday. Which process was busy?** Click a spike to see CPU, GPU and memory use for each process at that moment. CPU Watch keeps up to 30 days of recorded history on your PC.
+**A process showing just 4% CPU can keep an entire logical core busy.** On a 24-thread PC, that was enough to hide a runaway background service. It’s why we built CPU Watch.
 
-[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.0/CPU-Watch-2.4.0-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+Click a spike from yesterday to see which processes were running, how much CPU, GPU and RAM they used, and what Windows logged around that time. CPU Watch keeps up to **30 days of history on your PC**, including processes that have already exited.
 
-CPU Watch runs in the system tray. **Anomalies** shows repeating crashes, service failures, hangs and resource growth over the last 24 hours by default. You can switch to 7 or 30 days. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.1/CPU-Watch-2.4.1-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+
+## Two busy cores. Six waiting. Can Windows spread the work?
+
+![Simulated weekly averages for eight performance cores and sixteen efficiency cores. The two examples have the same 27% P-core average.](media/en/core-balance.png)
+
+**Same 27% average across eight P-cores. Two very different weeks.** On the left, two cores carry most of the work. On the right, the same total load is shared more evenly. Both maps use illustrative data to show the goal. Actual results depend on the workload and Windows scheduling.
+
+Switch on **Auto** beside **Core optimization** in Compact. CPU Watch compares core loads over an hour, a day or a week. At a scheduled check it can suggest a less busy core for one eligible background thread, keeping P-cores with P-cores and E-cores with E-cores. Windows keeps control. CPU Watch checks the result and restores the original preference if the change falls short. [How the trial works](#core-optimization)
+
+## What we caught in testing
+
+| Clue | What we found |
+| --- | --- |
+| **One logical processor stayed near 100%** | In the investigation that started this project, NVIDIA Display Container accounted for 4.16% of total CPU. After a targeted service restart, a later 60-second sample measured 0.024%. We saw another brief spike, so the underlying cause remains open. |
+| **13,962 extra handles in under an hour** | CPU Watch showed a Razer background process climbing from 129,663 to 143,625 open handles. A steady climb across samples made it a candidate for leak investigation. |
+| **Memory pressure in 41 minutes** | A helper process reached about 28 GiB of private commit on a 32 GiB PC. Its resident memory told only part of the story. CPU Watch now checks for fast commit growth while available RAM is low. |
+
+These are individual observations from development. A warning gives you a process and a time range to investigate. It cannot establish the cause on its own.
+
+## Start with the event
+
+**Anomalies** shows repeating crashes, service failures, hangs and resource growth over the last 24 hours by default. You can switch to 7 or 30 days. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
 
-## CPU Watch 2.4.0
+## CPU Watch 2.4.1
 
 ![Compact monitor with optional automatic core optimization, sample data](media/en/compact.png)
 

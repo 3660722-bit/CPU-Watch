@@ -8,6 +8,51 @@ using System.Windows.Forms;
 using Microsoft.Win32.SafeHandles;
 
 namespace CpuWatch {
+    // WinForms drop-downs have their own renderer and system text colors.
+    sealed class DarkMenu:ToolStripProfessionalRenderer {
+        public static void Apply(ToolStripDropDown menu){
+            menu.BackColor=Style.Panel;
+            menu.ForeColor=Style.Ink;
+            menu.Renderer=new DarkMenu{RoundedEdges=false};
+        }
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e){
+            e.Graphics.Clear(Style.Panel);
+        }
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e){}
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
+            bool hot=e.Item.Enabled&&(e.Item.Selected||e.Item.Pressed);
+            using(var brush=new SolidBrush(hot?Style.Line:Style.Panel))
+                e.Graphics.FillRectangle(brush,new Rectangle(Point.Empty,e.Item.Size));
+        }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){
+            using(var pen=new Pen(Style.Line))e.Graphics.DrawRectangle(pen,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e){
+            int y=e.Item.Height/2;
+            using(var pen=new Pen(Style.Line))e.Graphics.DrawLine(pen,3,y,e.Item.Width-4,y);
+        }
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e){
+            e.ArrowColor=e.Item.Enabled?Style.Mint:Style.Muted;
+            base.OnRenderArrow(e);
+        }
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e){
+            var r=e.ImageRectangle;
+            using(var pen=new Pen(e.Item.Enabled?Style.Mint:Style.Muted,Math.Max(2,r.Height/8))){
+                e.Graphics.DrawLines(pen,new[]{new Point(r.Left+r.Width/6,r.Top+r.Height/2),
+                    new Point(r.Left+2*r.Width/5,r.Top+3*r.Height/4),new Point(r.Left+5*r.Width/6,r.Top+r.Height/4)});
+            }
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
+            var option=e.Item as ToolStripMenuItem;
+            if(!e.Item.Enabled){
+                TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,e.TextRectangle,Style.Muted,e.TextFormat);
+                return;
+            }
+            e.TextColor=option==null?e.Item.ForeColor:option.Checked?Style.Mint:Style.Ink;
+            base.OnRenderItemText(e);
+        }
+    }
+
     // Read the executable only on demand. The history never stores paths.
     static class ProcessMenu {
         [DllImport("kernel32.dll")]
@@ -124,22 +169,9 @@ namespace CpuWatch {
             return b.ToString();
         }
 
-        sealed class DarkMenu:ToolStripProfessionalRenderer {
-            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
-                using(var brush=new SolidBrush(e.Item.Selected&&e.Item.Enabled?Style.Line:Style.Panel))
-                    e.Graphics.FillRectangle(brush,new Rectangle(Point.Empty,e.Item.Size));
-            }
-            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){
-                using(var pen=new Pen(Style.Line))e.Graphics.DrawRectangle(pen,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
-            }
-            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
-                if(!e.Item.Enabled)e.TextColor=Style.Muted;
-                base.OnRenderItemText(e);
-            }
-        }
-
         internal static ContextMenuStrip CreateMenu(Control owner){
-            var menu=new ContextMenuStrip{BackColor=Style.Panel,ForeColor=Style.Ink,ShowImageMargin=false,Renderer=new DarkMenu(),Font=owner.Font};
+            var menu=new ContextMenuStrip{ShowImageMargin=false,Font=owner.Font};
+            DarkMenu.Apply(menu);
             owner.Disposed+=(s,e)=>menu.Dispose();
             return menu;
         }
@@ -174,7 +206,6 @@ namespace CpuWatch {
                 var alerts=rules.Menu(key);
                 alerts.ForeColor=Style.Ink;
                 alerts.Padding=new Padding(6,4,6,4);
-                alerts.DropDown.Renderer=new ToolStripProfessionalRenderer();
                 menu.Items.Add(alerts);
             }
         }

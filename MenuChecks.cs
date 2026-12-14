@@ -77,6 +77,28 @@ namespace CpuWatch {
                         Check(groupMenu.Items[0].Text.Contains("7624")&&groupMenu.Items.OfType<ToolStripMenuItem>().Any(x=>x.HasDropDownItems),"group menu identity and alert rules");
                         Check(!Find(groupMenu,"Копировать путь").Enabled&&!Find(groupMenu,"Свойства файла").Enabled,"no file operations on stale PID");
                         Snap(groupMenu,Path.Combine(dir,"menu.png"));
+                        var alerts=groupMenu.Items.OfType<ToolStripMenuItem>().Single(x=>x.HasDropDownItems);
+                        alerts.ShowDropDown();
+                        var choices=alerts.DropDown;
+                        Check(choices.Visible&&choices.Renderer is DarkMenu&&choices.BackColor==Style.Panel&&choices.ForeColor==Style.Ink,
+                            "alert submenu uses the same dark palette");
+                        Check(choices.Items[0].ForeColor==Style.Mint&&choices.Items[choices.Items.Count-1].ForeColor==Style.Muted,
+                            "readable rule heading and notes");
+                        choices.Items[2].Select();
+                        Snap(choices,Path.Combine(dir,"rules.png"));
+                        alerts.HideDropDown();
+                        foreach(string locale in new[]{"en","es"}){
+                            Lang.Init(new[]{"--"+locale});
+                            using(var hostMenu=ProcessMenu.CreateMenu(groups)){
+                                ProcessMenu.AddRules(hostMenu,new AlertRules(dir),"p:FrameStudio.exe");
+                                hostMenu.Show(groups,Point.Empty);
+                                var root=(ToolStripMenuItem)hostMenu.Items[0];
+                                root.ShowDropDown();
+                                Snap(root.DropDown,Path.Combine(dir,"rules-"+locale+".png"));
+                                hostMenu.Close();
+                            }
+                        }
+                        Lang.Init(new[]{"--ru"});
                         Find(groupMenu,"Копировать имя").PerformClick();groupMenu.Close();
                         Check(copied==launch.Subject,"group copies full name");
                         groupMenu=Open(groups);

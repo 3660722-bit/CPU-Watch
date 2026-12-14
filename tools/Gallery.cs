@@ -6,7 +6,39 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 namespace CpuWatch {
+    // Compiled only into the screenshot tool. No measurements or scheduling calls.
+    sealed partial class CoreMap {
+        internal void WeekExample(int[] loads){
+            var cores=loads.Select((value,i)=>new CoreInfo{Number=i,Logical=i,Kind=i<8?"P":"E",Load=value}).ToArray();
+            Display(cores,Lang.T("Модель за 7 дней   /   8P + 16E","7-day simulation   /   8P + 16E"),false);
+            message=Lang.T("Среднее по P-ядрам","P-core average")+"   "+loads.Take(8).Average().ToString("0")+"%";
+        }
+    }
     class Gallery {
+        static void CoreComparison(){
+            int[] before={84,78,10,8,9,7,12,8},target={28,27,26,27,25,29,26,28};
+            int[] efficient={4,6,5,6,4,7,4,6,5,4,5,6,7,5,6,4};
+            if(before.Sum()!=target.Sum())throw new InvalidOperationException("Load mismatch");
+            using(var form=new Form{AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.None,BackColor=Style.Bg,ClientSize=new Size(1160,365)}){
+                Ui.Place(form,Ui.Brand(),22,10,188,38);
+                var note=Ui.Place(form,Ui.Label(Lang.T("ДЕМОНСТРАЦИОННЫЕ ДАННЫЕ   /   два сценария одной недели",
+                    "SIMULATED DATA   /   two scenarios for the same week"),11,Style.Muted,true),220,10,916,38);
+                note.TextAlign=ContentAlignment.MiddleRight;
+                for(int side=0;side<2;side++){
+                    int x=20+side*570;
+                    var title=side==0?Lang.T("До   /   нагрузка на двух P-ядрах","Before   /   two busy P-cores"):
+                        Lang.T("Цель Авто   /   более ровная нагрузка","Auto goal   /   a more even spread");
+                    Ui.Place(form,Ui.Label(title,14,side==0?Style.Warn:Style.Mint,true),x+4,57,554,40);
+                    var map=Ui.Place(form,new CoreMap(1.15f),x,101,550,242);
+                    map.WeekExample((side==0?before:target).Concat(efficient).ToArray());
+                }
+                Show(form);
+                using(var image=new Bitmap(form.Width,form.Height)){
+                    form.DrawToBitmap(image,form.ClientRectangle);
+                    image.Save(Path.Combine(output,"core-balance.png"),System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+        }
         static string output;
         static void Save(Control c,string name){
             Application.DoEvents();
@@ -73,6 +105,7 @@ namespace CpuWatch {
         [STAThread] public static void Main(string[] args){
             Program.SetProcessDPIAware();Lang.Init(args);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             output=args[0];Directory.CreateDirectory(output);
+            if(args.Contains("--cores")){CoreComparison();return;}
             var dir=Path.Combine(Path.GetTempPath(),"CPUWatch-Demo-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);var db=new Archive(dir);
             long now=Frame.Unix(DateTime.UtcNow);

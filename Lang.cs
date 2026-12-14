@@ -59,6 +59,7 @@ namespace CpuWatch {
         }
         public static Button Picker(Action<string> select){
             var menu=new ContextMenuStrip{ShowCheckMargin=true,ShowImageMargin=true};
+            DarkMenu.Apply(menu);
             Choices(menu.Items,select);
             var b=new Button{Name="language",AccessibleName=T("Выбор языка","Choose language"),
                 BackColor=Style.Panel,Cursor=Cursors.Hand,FlatStyle=FlatStyle.Flat,TabStop=true};

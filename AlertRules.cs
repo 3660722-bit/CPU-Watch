@@ -216,14 +216,15 @@ namespace CpuWatch {
             string name=(service?Lang.T("Служба · ","Service · "):Lang.T("Процесс · ","Process · "))+key.Substring(2).Replace("&","&&");
             int current=Setting(key);
             var menu=new ToolStripMenuItem((named?name:Lang.T("Предупреждения","Alerts"))+"  ·  "+Label(current));
-            menu.DropDownItems.Add(new ToolStripLabel(named?Lang.T("Изменить порог","Change threshold"):name));
+            DarkMenu.Apply(menu.DropDown);
+            menu.DropDownItems.Add(new ToolStripLabel(named?Lang.T("Изменить порог","Change threshold"):name){ForeColor=Style.Mint,Padding=new Padding(0,5,0,5),TextAlign=System.Drawing.ContentAlignment.MiddleLeft});
             foreach(int factor in service?new[]{1,2,4,0}:new[]{1,2,4,0,Game}){
                 string text=Label(factor);
                 if(factor==Game)text+=Lang.T("   ·   CPU только в фоне","   ·   CPU alerts only in background");
                 else if(factor!=0){
                     text+="   ·   "+(service?"":"CPU "+(Limit(AlertKind.Cpu)*factor)+Lang.T(" мин, "," min, "))+Lang.T("сбоев за 5 мин ≥ ","failures in 5 min ≥ ")+(Limit(service?AlertKind.Services:AlertKind.Crashes)*factor);
                 }
-                var item=new ToolStripMenuItem(text){Checked=factor==current};
+                var item=new ToolStripMenuItem(text){Checked=factor==current,Padding=new Padding(4,4,4,4)};
                 if(factor==Game)item.ToolTipText=Lang.T("Во время игры рост ресурсов виден только в программе. Оповещения о сбоях остаются.",
                     "Foreground play keeps resource alerts in the app. Crash alerts stay on.");
                 item.Click+=(s,e)=>{
@@ -237,12 +238,17 @@ namespace CpuWatch {
             }
             menu.DropDownItems.Add(new ToolStripSeparator());
             menu.DropDownItems.Add(new ToolStripLabel(service?Lang.T("Только эта служба. История сохраняется.","Only this service. History is retained."):
-                Lang.T("Все процессы с этим именем. История сохраняется.","All processes with this name. History is retained.")));
-            if(!service)menu.DropDownItems.Add(new ToolStripLabel(Lang.T("Также для роста памяти, дескрипторов и частоты запусков.","Also applies to memory, handles and frequent starts.")));
+                Lang.T("Для всех процессов с этим именем. История сохранится.","All processes with this name. History is retained.")));
+            if(!service)menu.DropDownItems.Add(new ToolStripLabel(Lang.T("Учитывает RAM, VRAM, Handles и частоту запусков.","Also applies to memory, handles and frequent starts.")));
+            for(int i=1;i<menu.DropDownItems.Count;i++){
+                var note=menu.DropDownItems[i] as ToolStripLabel;
+                if(note!=null){note.ForeColor=Style.Muted;note.Padding=new Padding(0,2,0,2);note.TextAlign=System.Drawing.ContentAlignment.MiddleLeft;}
+            }
             return menu;
         }
         public void AddToTray(ContextMenuStrip tray){
             var list=new ToolStripMenuItem(Lang.T("Правила предупреждений","Alert rules"));
+            DarkMenu.Apply(list.DropDown);
             tray.Items.Add(list);
             tray.Opening+=(s,e)=>{
                 Reload();

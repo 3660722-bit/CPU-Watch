@@ -28,6 +28,6 @@ if ($LASTEXITCODE) { throw 'CpuWatch compilation failed' }
 if($Store){
     $sdk=Get-ChildItem -Path (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\10.*\x64\makeappx.exe') | Sort-Object FullName -Descending | Select-Object -First 1
     if(!$sdk){throw 'Windows 10/11 SDK required'}
-    & $sdk.FullName pack /d $dir /p release\CPU-Watch-2.4.0-x64.msix /o
+    & $sdk.FullName pack /d $dir /p release\CPU-Watch-2.4.1-x64.msix /o
     if ($LASTEXITCODE) { throw 'MSIX creation failed' }
 }

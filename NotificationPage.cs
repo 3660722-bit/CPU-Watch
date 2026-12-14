@@ -18,7 +18,7 @@ namespace CpuWatch {
         readonly ContextMenuStrip menu=new ContextMenuStrip();
         int S(int x){return (int)Math.Round(scale*x);}
         public NotificationPage(AlertRules settings,float dpi){
-            rules=settings;scale=dpi;
+            rules=settings;scale=dpi;DarkMenu.Apply(menu);
             AutoScaleMode=AutoScaleMode.None;BackColor=Style.Bg;Font=new Font("Consolas",10);
             ClientSize=new Size(S(1000),S(620));
             heading=Ui.Label(Lang.T("Уведомления","Notifications"),15,Style.Ink,true);
