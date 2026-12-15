@@ -1,6 +1,6 @@
 # CPU Watch
 
-[English](README.md) · [Скачать бесплатно для Windows x64](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.2/CPU-Watch-2.4.2-x64.zip) · [Конфиденциальность](PRIVACY.md)
+[English](README.md) · [Скачать бесплатно для Windows x64](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.3/CPU-Watch-2.4.3-x64.zip) · [Конфиденциальность](PRIVACY.md)
 
 **Как процесс с нагрузкой всего 4% CPU может занимать целое логическое ядро?** На компьютере с 24 логическими процессорами за этой цифрой скрывалась фоновая служба. С её поиска начался CPU Watch.
 
