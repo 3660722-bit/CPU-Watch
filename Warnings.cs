@@ -185,16 +185,18 @@ namespace CpuWatch {
         }
         public void Observe(Frame f){
             var sampleNow=new Sample(f);
+            if(previous!=null&&(f.T<=previous.T||f.T-previous.T>25)){trends.Clear();gameGrowth.Clear();recent.Clear();next=0;}
             TrackStarts(f,sampleNow);
-            if(recent.Count>0&&(f.T<=recent.Last().T||f.T-recent.Last().T>25)){trends.Clear();gameGrowth.Clear();recent.Clear();next=0;}
+            // Keep the five-minute growth baseline independent of live UI cadence.
+            if(recent.Count>0&&f.T-recent.Last().T<Detector.Period-1)return;
             if(gameGrowth.Count>0)foreach(var pair in gameGrowth.ToArray()){
                 var s=pair.Value;
                 if(f.T-s.Time>450||!sampleNow.Contains(s.Pid,s.Run.Born)||!rules.IsGame(s.Subject))
                     gameGrowth.Remove(pair.Key);
             }
             recent.Enqueue(sampleNow);
-            while(recent.Count>31)recent.Dequeue();
-            if(f.T<next||recent.Count<31)return;
+            while(recent.Count>1&&recent.ElementAt(1).T<=f.T-300)recent.Dequeue();
+            if(f.T<next||recent.Count<12||recent.Peek().T>f.T-300)return;
             next=f.T+60;
             foreach(var key in trends.Where(t=>t.Value.Last().Time<f.T-300).Select(t=>t.Key).ToList())trends.Remove(key);
             var first=recent.Peek();if(f.T-first.T>360)return;

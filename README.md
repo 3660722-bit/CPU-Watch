@@ -4,7 +4,7 @@
 
 Click a spike from yesterday to see which processes were running, how much CPU, GPU and RAM they used, and what Windows logged around that time. CPU Watch keeps up to **30 days of history on your PC**, including processes that have already exited.
 
-[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.4/CPU-Watch-2.4.4-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.5/CPU-Watch-2.4.5-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 ## Two busy cores. Six waiting. Can Windows spread the work?
 
@@ -46,6 +46,12 @@ These are individual observations from development. A warning gives you a proces
 **Anomalies** shows repeating crashes, service failures, hangs and resource growth over the last 24 hours by default. You can switch to 7 or 30 days. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
+
+## CPU Watch 2.4.5
+
+**Auto** is now the default. CPU Watch samples every 10 seconds in the tray and every 2 seconds with the window open. An alert starts five minutes of faster sampling. Detected full-screen apps and foreground 3D workloads keep Auto at 10 seconds. Choose **Eco** or **Active** next to the language selector to lock the interval.
+
+In two separate two-minute tray tests on one 24-thread PC, CPU Watch averaged 1.59% of one logical core in 2.4.4 and 0.26% in 2.4.5. These are short measurements on one system. The monitor now reads Windows counters directly when available and uses less temporary memory when compressing history.
 
 ## CPU Watch 2.4.4
 
@@ -109,9 +115,9 @@ Critical notices at defaults require two hours of sustained background CPU (at l
 
 Default triggers are 60 minutes at 0.85 cores or more, a five-minute increase of 2,000 handles or 2 GiB of private RAM or VRAM, and 50 starts in five minutes. The repeated failure threshold stays at three in five minutes.
 
-Auto · Games and 3D is on by default. During full-screen use or after two consecutive samples of at least 20% GPU 3D or Compute activity in the foreground process, resource alerts stay in the app. Detection uses the active window and normal ten-second samples. It can miss background render workers or classify a non-game full-screen window as active. Resource pop-ups resume after switching out. Crash settings stay in effect.
+Auto · Games and 3D is on by default. During full-screen use or after two consecutive samples of at least 20% GPU 3D or Compute activity in the foreground process, resource alerts stay in the app. Detection uses the active window and the current sampling interval. It can miss background render workers or classify a non-game full-screen window as active. Resource pop-ups resume after switching out. Crash settings stay in effect.
 
-**Low RAM exception.** A background process must grow by at least 2 GiB of private commit within ten minutes at default sensitivity. For at least a minute, it must hold at least a quarter of physical RAM in private commit (minimum 2 GiB) while available RAM stays at or below 10% of total RAM (capped at 2 GiB). These checks reuse the ten-second samples. The Private RAM graph shows resident pages. Commit can also include paged-out memory. The alert only warns you.
+**Low RAM exception.** A background process must grow by at least 2 GiB of private commit within ten minutes at default sensitivity. For at least a minute, it must hold at least a quarter of physical RAM in private commit (minimum 2 GiB) while available RAM stays at or below 10% of total RAM (capped at 2 GiB). These checks reuse existing samples. The Private RAM graph shows resident pages. Commit can also include paged-out memory. The alert only warns you.
 
 ### Per-process rules
 
@@ -137,7 +143,7 @@ Choose **Review with AI** to preview the selected sample or period summary. The 
 
 ## Go back to the moment it happened
 
-Click a peak to see the processes observed at that time. Double-click a process in either view to open **Handles and controls** for that instance. Enter or the context menu opens its graph. Use **Yesterday** to investigate an earlier slowdown. When Windows records an unresponsive app, CPU Watch lists the event under the app name. Select the event and open **Freeze analysis** to review the preceding two minutes of CPU, GPU, I/O, process activity and Windows events. I/O may include network traffic. “Gone” means a process was absent at the next sample. Short freezes can fall between 10-second samples.
+Click a peak to see the processes observed at that time. Double-click a process in either view to open **Handles and controls** for that instance. Enter or the context menu opens its graph. Use **Yesterday** to investigate an earlier slowdown. When Windows records an unresponsive app, CPU Watch lists the event under the app name. Select the event and open **Freeze analysis** to review the preceding two minutes of CPU, GPU, I/O, process activity and Windows events. I/O may include network traffic. “Gone” means a process was absent at the next sample. Short freezes can fall between samples.
 
 Use **Back** or Esc to return to the app’s event in Diagnostics. Older manual markers remain in the original text log.
 
@@ -148,7 +154,7 @@ CPU Watch writes timer delays to its own text log for troubleshooting. Windows h
 - Up to 30 days of local history. Sampling starts when the app runs. Sleep and gaps in collection remain gaps.
 - CPU and GPU in the same table, plus RAM, video memory, I/O and handles where available. Separate launches are identified by PID and start time.
 - Windows events, error reports and optional timestamped text logs in one view. Review a report before exporting it. Local Ollama integration is optional.
-- Ten-second process sampling can miss short jobs and spikes. Individual GPU counters depend on Windows and the driver. Shared allocations can be counted multiple times.
+- Periodic sampling can miss short jobs and spikes. Individual GPU counters depend on Windows and the driver. Shared allocations can be counted multiple times.
 
 ## Core optimization
 
@@ -169,6 +175,14 @@ Enable **Auto** beside **Core optimization** to try one eligible thread hint on 
 ![Core and GPU map with sample processes](media/en/hardware.png)
 
 Open the hardware map in compact mode. Change its averaging window from 1 to 300 seconds to reuse recent samples. The core cells keep their size as you resize the window. Compact mode has a fixed width and remembers the height separately with the map open or closed. Closing the map stops detailed core and GPU polling. Process history continues in the tray.
+
+## Monitoring mode (2.4.5)
+
+Use the button next to the language selector or right-click the tray icon and choose **Monitoring mode**. CPU Watch remembers your choice and keeps recording local history in all three modes.
+
+- **Auto** (default) samples every 2 seconds with the window open and every 10 seconds when minimized or in the tray. After an alert it uses 2 seconds for five minutes. A detected full-screen app or foreground 3D workload takes precedence and keeps the interval at 10 seconds.
+- **Eco** samples every 10 seconds, even with the window open.
+- **Active** samples every 2 seconds, including in the tray. Use it for a closer look at brief spikes.
 
 ## Run it
 

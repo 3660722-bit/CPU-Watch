@@ -14,6 +14,7 @@ namespace CpuWatch {
         const int NoticesTab=3,SettingsPage=4;
         readonly Button[] tabs=new Button[4];
         readonly Button back,mini,language,hardware,optimization;
+        internal readonly Button sampleMode;
         readonly string[] shortNames;
         readonly int[] normalWidths=new int[4],shortWidths=new int[4];
         int pendingCount;
@@ -44,6 +45,7 @@ namespace CpuWatch {
             Size=new Size(S(1260),S(802));
             brand=Ui.Brand();Controls.Add(brand);
             language=Lang.Picker(code=>ChangeLanguage(code));Controls.Add(language);
+            sampleMode=Ui.Button("",delegate{});sampleMode.Name="samplingMode";Controls.Add(sampleMode);
             hardware=Ui.Button(Lang.T("Система","System"),()=>ToHardware(false));Controls.Add(hardware);
             optimization=Ui.Button(Lang.T("Оптимизация ядер","Core optimization"),()=>ToHardware(true));Controls.Add(optimization);
             string[] names={Lang.T("Мониторинг","Monitoring"),Lang.T("Аномалии","Anomalies"),Lang.T("Оборудование","Hardware"),Lang.T("Настройки","Settings")};
@@ -206,9 +208,10 @@ namespace CpuWatch {
             int w=ClientSize.Width,h=ClientSize.Height;
             brand.SetBounds(S(18),S(7),S(170),S(40));
             language.SetBounds(S(189),S(12),S(46),S(30));
+            sampleMode.SetBounds(S(241),S(12),S(108),S(30));
             mini.SetBounds(w-S(124),S(9),S(106),S(36));
             back.SetBounds(mini.Left-S(42),S(9),S(36),S(36));
-            int x=S(245),gap=S(5),space=back.Left-S(10)-x-gap*(tabs.Length-1);
+            int x=S(357),gap=S(5),space=back.Left-S(10)-x-gap*(tabs.Length-1);
             smallHeader=space<normalWidths.Sum();
             shortWidths[NoticesTab]=w>=S(1200)?normalWidths[NoticesTab]:
                 TextRenderer.MeasureText(shortNames[NoticesTab],tabs[NoticesTab].Font).Width+S(12);

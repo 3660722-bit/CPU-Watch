@@ -19,6 +19,9 @@ namespace CpuWatch {
         public string Kind="E";
     }
     sealed class BalanceReport {
+        internal static bool Enough(Instance p){
+            return p.CpuN*Detector.Period>=1800&&(p.First==0||p.Last-p.First>=1800-Detector.Period);
+        }
         public DateTime Stamp;
         public int Days, Count, Samples, Available;
         public string CoreSummary="",Trend="";
@@ -110,7 +113,7 @@ namespace CpuWatch {
                     row.Reason=Lang.T("В последнюю минуту процесс не наблюдался.","No samples for this process in the last minute.");
                 else if(recent.Length!=1)
                     row.Reason=Lang.T("Несколько экземпляров с одним именем. Оставляем выбор Windows.","More than one recent instance. Leave scheduling to Windows.");
-                else if(recent[0].CpuN*Detector.Period<1800)
+                else if(!Enough(recent[0]))
                     row.Reason=Lang.T("Для текущего экземпляра нужно около 30 минут замеров.","The current instance needs about 30 minutes of samples.");
                 else if(row.Mean<0.05)
                     row.Reason=Lang.T("Вклад в нагрузку CPU слишком мал для переноса.","CPU contribution is too small to warrant a change.");
@@ -167,7 +170,7 @@ namespace CpuWatch {
                 foreach(var group in runs.Where(r=>r.Last>=to-60&&Known(r.Name)).GroupBy(r=>r.Name,StringComparer.OrdinalIgnoreCase)){
                     if(group.Count()!=1)continue;
                     var run=group.First();
-                    if(run.CpuN*Detector.Period<1800)continue;
+                    if(!Enough(run))continue;
                     var probe=new WorkerPreference(run,0);
                     probes[run.Key]=probe;
                     long total;
@@ -513,7 +516,7 @@ namespace CpuWatch {
             status.Text=plan.Error??(plan.Busy?Lang.T("Замер ядер и анализ истории…","Sampling cores and reading history…"):
                 r==null?Lang.T("Для анализа нажми «Обновить сейчас».","Choose Refresh now to analyze history."):
                 r.Samples==0?Lang.T("За этот период нет замеров CPU.","No CPU samples in this period."):
-                r.Stamp.ToLocalTime().ToString("dd MMM HH:mm")+String.Format(Lang.T("   ·   ≈ {0:N1} ч замеров   ·   имён {1}","   ·   ≈ {0:N1} h sampled   ·   {1} names"),r.Samples*Detector.Period/3600.0,r.Rows.Count));
+                r.Stamp.ToLocalTime().ToString("dd MMM HH:mm")+String.Format(Lang.T("   ·   замеров {0:N0}   ·   имён {1}","   ·   {0:N0} samples   ·   {1} names"),r.Samples,r.Rows.Count));
             totals[0].Text=r==null?"":r.Samples.ToString("N0");
             totals[1].Text=r==null?"":r.Available.ToString();
             totals[2].Text=r==null?"":r.Count.ToString();

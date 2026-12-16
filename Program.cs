@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.4.4.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.5.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -67,11 +67,21 @@ namespace CpuWatch {
         readonly DelayDetector delays=new DelayDetector();
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=Detector.Period*1000};
         readonly MonitorData input=new MonitorData();
+        readonly Sampling sampling;
+        bool game,testing;
+        void Schedule(){
+            if(exiting)return;
+            int seconds=sampling.Update(form.Visible&&form.WindowState!=FormWindowState.Minimized,game,Frame.Unix(DateTime.UtcNow));
+            if(!testing&&timer.Interval!=seconds*1000)timer.Interval=seconds*1000;
+            if(compact!=null)sampling.Paint(compact.sampleMode);
+            if(workspace!=null)sampling.Paint(workspace.sampleMode);
+        }
         readonly CoreReader coreSamples=new CoreReader();
         Dashboard dashboard;
         CompactView compact;
         readonly Dictionary<string,Notice> pending=new Dictionary<string,Notice>(StringComparer.OrdinalIgnoreCase);
         void MarkAlert(string key,int factor,Signal target){
+            sampling.Alert(Frame.Unix(DateTime.UtcNow));Schedule();
             pending[key??""]=new Notice{Key=key,Factor=factor,Target=target};
             SyncAlertButtons();
         }
@@ -208,6 +218,10 @@ namespace CpuWatch {
         }
         public Watch(EventWaitHandle wake,bool hidden,string testFolder=null,EventWaitHandle diagnose=null,EventWaitHandle hardware=null) {
             if(testFolder!=null)folder=testFolder;
+            testing=testFolder!=null;
+            sampling=new Sampling(folder);
+            sampling.Changed+=Schedule;
+            form.VisibleChanged+=(s,e)=>Schedule();
             rules=new AlertRules(folder);
             monitor=new Detector(Environment.ProcessorCount,rules);
             rules.Changed+=RulesChanged;
@@ -234,6 +248,10 @@ namespace CpuWatch {
             form.ResumeLayout(true);
             var menu=new ContextMenuStrip();DarkMenu.Apply(menu);
             menu.Items.Add(Lang.T("Открыть CPU Watch","Open CPU Watch"),null,(s,e)=>Show());
+            var modeMenu=new ToolStripMenuItem(Sampling.Title);
+            DarkMenu.Apply(modeMenu.DropDown);sampling.Fill(modeMenu.DropDown);
+            menu.Opening+=(s,e)=>sampling.Fill(modeMenu.DropDown);
+            menu.Items.Add(modeMenu);
             menu.Items.Add(Lang.T("Балансировка","Balancing"),null,(s,e)=>OpenBalance());
             var undoHints=menu.Items.Add(Lang.T("Отменить балансировку","Undo balancing"),null,(s,e)=>planner.Undo());
             menu.Opening+=(s,e)=>undoHints.Visible=planner.Live.Any()||planner.ManualCount>0;
@@ -275,6 +293,7 @@ namespace CpuWatch {
             Listen(wake,Show);Listen(diagnose,Diagnose);Listen(hardware,OpenBalance);
             if(testFolder==null){delays.Tick();timer.Tick+=(s,e)=>{if(delays.Tick())Log("[DELAY]");Poll();planner.Tick(DateTime.UtcNow);};timer.Start();}
             if(!hidden)Show();
+            Schedule();
             if(testFolder==null)form.BeginInvoke(new Action(Poll));
         }
         void ReportProblem(string message){
@@ -294,6 +313,7 @@ namespace CpuWatch {
                 return view;
             },planner,()=>Switch(false),()=>{if(!detailed)Switch(true);});
             workspace.ChangeLanguage=ChangeLanguage;
+            sampling.Attach(compact.sampleMode);sampling.Attach(workspace.sampleMode);
             workspace.Rules=rules;
             workspace.OpenAnomalies=ShowLatestAlert;
             workspace.RefreshHistory=UpdateVisible;
@@ -366,7 +386,7 @@ namespace CpuWatch {
                 else compact.UpdateFrame(last,recent,lastError,warnings.Markers(last,recent));
             }else if(detailed)dashboard.RefreshNow();
             if(unavailable){
-                string message=busy?Lang.T("Данные устарели · ожидаю источник","Stale data · waiting for provider"):Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s");
+                string message=busy?Lang.T("Данные устарели · ожидаю источник","Stale data · waiting for provider"):Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s").Replace("10 ",sampling.Seconds+" ");
                 if(detailed)dashboard.Failed(message);else compact.Failed(message);
             }
         }
@@ -418,7 +438,7 @@ namespace CpuWatch {
             int n=snap.Rows.Count(p=>p.Alerted);
             tray.Icon=n>0?hot:normal;
             tray.Text="CPU Watch · CPU "+Style.Format(f.V[0],0)+" · GPU "+Style.Format(f.V[1],1)+(n>0?Lang.T(" · Внимание "," · Alerts ")+n:"");
-            lastHint=n>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+n+Lang.T("   /   проверь журнал","   /   check the log"):String.Format(Lang.T("Замер каждые 10 с   ·   30 дней на этом ПК   ·   Порог 0,85 ядра за {0} мин","Every 10 s   ·   30 days on this PC   ·   0.85 cores for {0} min"),rules.Limit(AlertKind.Cpu));
+            lastHint=n>0?Lang.T("Длительная нагрузка · процессов ","Sustained CPU load · processes ")+n+Lang.T("   /   проверь журнал","   /   check the log"):String.Format(Lang.T("Замер каждые 10 с   ·   30 дней на этом ПК   ·   Порог 0,85 ядра за {0} мин","Every 10 s   ·   30 days on this PC   ·   0.85 cores for {0} min"),rules.Limit(AlertKind.Cpu)).Replace("10 ",sampling.Seconds+" ");
             UpdateVisible();
         }
         long startedPoll;
@@ -436,12 +456,15 @@ namespace CpuWatch {
             try{
                 rules.Reload();
                 Snapshot snap=null;
+                bool playing=false;
                 string error="";
                 var f=await Task.Run(()=>{
                     var frame=input.Read(monitor,out snap);
                     if(rules.AutoRender){
                         try{rules.Render.Observe(frame);}catch(EntryPointNotFoundException){rules.Render.Reset();}
                     }else rules.Render.Reset();
+                    int foreground=Detector.ForegroundPid();
+                    playing=rules.Render.Active(foreground,frame.T)||frame.Rows.Any(r=>r.Pid==foreground&&rules.IsGame(r.Name));
                     // Use the same poll and transaction. Never start WMI for core history.
                     try{frame.Cores=coreSamples.Read(15,true);}catch(Exception){frame.Cores=null;}
                     {
@@ -457,8 +480,9 @@ namespace CpuWatch {
                 });
                 if(exiting)return;
                 last=f;recent=snap;lastError=error;unavailable=false;
+                game=playing;Schedule();
                 if(error!="")ReportProblem(error);
-                if(snap.Total<0){lastHint=Lang.T("Собираю замер за 10 секунд…","Collecting a 10-second sample…");UpdateVisible();return;}
+                if(snap.Total<0){lastHint=Lang.T("Собираю замер…","Collecting a sample…");UpdateVisible();return;}
                 UpdateAlerts(f,snap);
                 snap.Alerts.RemoveAll(p=>!p.Alerted);
                 snap.Recovered.RemoveAll(p=>!monitor.Eligible(p));
@@ -479,14 +503,15 @@ namespace CpuWatch {
             }catch(Exception ex){
                 if(exiting)return;monitor.Reset();tray.Icon=hot;tray.Text=Lang.T("CPU Watch · нет данных","CPU Watch · No data");
                 unavailable=true;
-                if(compact!=null)compact.Failed(Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s"));
-                if(dashboard!=null)dashboard.Failed(Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s"));
+                if(compact!=null)compact.Failed(Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s").Replace("10 ",sampling.Seconds+" "));
+                if(dashboard!=null)dashboard.Failed(Lang.T("Нет данных · повторяю через 10 с","No data · retrying in 10 s").Replace("10 ",sampling.Seconds+" "));
                 if(DateTime.Now-lastFailure>TimeSpan.FromMinutes(10)){Log(Lang.T("Ошибка · ","Error · ")+ex.Message);lastFailure=DateTime.Now;}
-            }finally{busy=false;}
+            }finally{busy=false;if(exiting)input.Dispose();}
         }
         protected override void ExitThreadCore(){
             if(smartRestart!=null)smartRestart.Stop();
             planner.Shutdown();SaveWindow();exiting=true;
+            if(!busy)input.Dispose();
             foreach(var listener in listeners)listener.Unregister(null);
             advance.Dispose();notices.Clear();activeNotice=lastNotice=null;warnings.Dispose();if(events!=null)events.Dispose();timer.Stop();timer.Dispose();
             if(workspace!=null)workspace.Dispose();

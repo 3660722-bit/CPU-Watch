@@ -264,9 +264,54 @@ namespace CpuWatch{
         using(var current=System.Diagnostics.Process.GetCurrentProcess())
             Check(CoreSample.Threads().Values.Any(t=>t.Pid==current.Id&&t.ProcessBorn==current.StartTime.ToFileTimeUtc()&&t.Born>0&&t.Name.Equals(current.ProcessName+".exe",StringComparison.OrdinalIgnoreCase)),"live Win64 thread ownership");
     }
+    static void SamplingChecks(){
+        string folder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"CW-sampling-"+Guid.NewGuid().ToString("N"));
+        var policy=new Sampling(folder);
+        Check(policy.Mode==SamplingMode.Auto&&policy.Update(false,false,1)==10&&policy.Update(true,false,2)==2,
+            "auto default, tray 10 seconds and visible 2 seconds");
+        policy.Alert(100);
+        Check(policy.Update(false,false,399)==2&&policy.Update(true,true,399)==10&&policy.Update(false,false,400)==10,
+            "alert boost expires after five minutes and yields to games");
+        policy.Select(SamplingMode.Eco);policy.Alert(401);
+        Check(policy.Update(true,false,402)==10&&new Sampling(folder).Mode==SamplingMode.Eco,"persistent eco overrides alert");
+        policy.Select(SamplingMode.Active);
+        Check(policy.Update(false,true,403)==2&&new Sampling(folder).Mode==SamplingMode.Active,"persistent manual active in tray");
+        policy.Select(SamplingMode.Auto);
+        Check(new Sampling(folder).Mode==SamplingMode.Auto,"auto saved");
+        foreach(var steps in new[]{new[]{9,11},new[]{2,2,2,10},new[]{2},new[]{10}}){
+            int count=0;
+            using(var w=new Warnings((msg,key,factor)=>count++,new AlertRules(folder))){
+                var f=new Frame();
+                var row=new Entry{Pid=917,Born=100,Name="GrowthTest"};f.Rows.Add(row);
+                for(int i=0,t=0;t<=400;t+=steps[i++%steps.Length]){
+                    f.T=100000+t;row.V[8]=9000L*t;w.Observe(f);
+                    if(t<300&&count>0)throw new Exception("early RAM growth");
+                }
+            }
+            Check(count==1,"five-minute growth across polling cadence "+String.Join(",",steps));
+        }
+        Check(!BalanceReport.Enough(new Instance{First=10000,Last=10360,CpuN=180})&&
+             BalanceReport.Enough(new Instance{First=10000,Last=11800,CpuN=900}),"active samples cannot shorten 30-minute balance threshold");
+        bool caught=false;
+        try{ProcessSnapshot.Decode(IntPtr.Zero,32,0);}catch(System.IO.InvalidDataException){caught=true;}
+        Check(caught,"native counters reject short header");
+        using(var input=new MonitorData()){
+            var d=new Detector(Environment.ProcessorCount);
+            Snapshot snap;
+            var f=input.Read(d,out snap);
+            var self=System.Diagnostics.Process.GetCurrentProcess();
+            var run=f.Rows.Single(x=>x.Pid==self.Id);
+            Check(run.Born==self.StartTime.ToFileTimeUtc()&&run.Name==self.ProcessName&&run.V[9]>0&&run.V[2]>0&&run.CommitKiB>0,"live process counters preserve lifetime, memory and handles");
+            Console.WriteLine("Fast counters · processes {0} GPU {1}",input.NativeProcesses,input.NativeGpu);
+            self.Dispose();
+        }
+        System.IO.File.Delete(System.IO.Path.Combine(folder,"sampling.txt"));
+        System.IO.Directory.Delete(folder);
+    }
     public static int Main(){
         try{
         CoreUsageChecks();
+        SamplingChecks();
         SmartRestartChecks();
         CriticalChecks();
         FamilyChecks();

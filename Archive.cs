@@ -115,15 +115,42 @@ namespace CpuWatch {
                 }
             });
         }
-        static byte[] Vector(List<Entry> entries,long hour){
-            return Pack(w=>{
-                var prev=new long[Fields.Length];long last=hour;w.Write(entries.Count);
-                foreach(var p in entries){
-                    Put(w,p.First-last);last=p.First;
-                    int mask=0;for(int j=0;j<Fields.Length;j++)if(prev[j]!=p.V[j])mask|=1<<j;
-                    Put(w,mask);for(int j=0;j<Fields.Length;j++)if((mask&(1<<j))!=0){Put(w,p.V[j]-prev[j]);prev[j]=p.V[j];}
+        // Encode each lifetime as rows arrive instead of retaining up to 1,800
+        // Entry objects per process until the hour closes. Same on-disk format.
+        sealed class HourBlock {
+            readonly MemoryStream data=new MemoryStream();
+            readonly BinaryWriter writer;
+            readonly long[] prev=new long[Fields.Length];
+            internal readonly Instance Stats;
+            long last;
+            int count;
+            public HourBlock(Instance p,long hour){
+                Stats=new Instance{Pid=p.Pid,Born=p.Born,Name=p.Name};
+                writer=new BinaryWriter(data);last=hour;
+            }
+            public void Append(long t,long[] v){
+                if(count>0&&t<=last)return;
+                Put(writer,t-last);last=t;count++;
+                int mask=0;
+                for(int j=0;j<Fields.Length;j++)if(prev[j]!=v[j])mask|=1<<j;
+                Put(writer,mask);
+                for(int j=0;j<Fields.Length;j++)if((mask&(1<<j))!=0){
+                    Put(writer,v[j]-prev[j]);prev[j]=v[j];
                 }
-            });
+                Stats.Include(t,v);
+            }
+            public byte[] Finish(){
+                return Pack(w=>{w.Write(count);w.Write(data.GetBuffer(),0,(int)data.Length);});
+            }
+            public HourBlock Merge(long hour,byte[] existing){
+                // Clock rollback is rare. Reconstruct only this lifetime.
+                var rows=new SortedDictionary<long,long[]>();
+                Decode(Finish(),hour,hour+3599,(t,v)=>rows[t]=(long[])v.Clone());
+                Decode(existing,hour,hour+3599,(t,v)=>rows[t]=(long[])v.Clone());
+                var combined=new HourBlock(Stats,hour);
+                foreach(var row in rows)combined.Append(row.Key,row.Value);
+                return combined;
+            }
         }
         static void Decode(byte[] data,long hour,long end,Action<long,long[]> add){
             Unpack(data,r=>{
@@ -140,30 +167,24 @@ namespace CpuWatch {
         void Compact(Db db,long h){
             db.Run("BEGIN IMMEDIATE");
             try{
-            var blocks=new Dictionary<string,List<Entry>>();
-            string where="t>="+h+" AND t<"+(h+3600)+" AND raw IS NOT NULL";
-            db.Run("SELECT t,raw FROM ticks WHERE "+where+" ORDER BY t",s=>{
-                Each(Db.Bytes(s,1),Db.N(s,0),p=>{
-                    List<Entry> list;
-                    if(!blocks.TryGetValue(p.Key,out list))blocks[p.Key]=list=new List<Entry>();
-                    list.Add(p);
+                var blocks=new Dictionary<string,HourBlock>();
+                string where="t>="+h+" AND t<"+(h+3600)+" AND raw IS NOT NULL";
+                db.Run("SELECT t,raw FROM ticks WHERE "+where+" ORDER BY t",s=>{
+                    Each(Db.Bytes(s,1),Db.N(s,0),p=>{
+                        HourBlock block;
+                        if(!blocks.TryGetValue(p.Key,out block))blocks[p.Key]=block=new HourBlock(p,h);
+                        block.Append(p.First,p.V);
+                    });
                 });
-            });
-            // A clock correction can put a new tick inside an already packed hour.
-                // Merge only touched lifetimes. A repeated second keeps its first sample.
-                db.Run("SELECT p,b,name,data FROM series WHERE h="+h,s=>{
-                    int pid=(int)Db.N(s,0);long born=Db.N(s,1);string name=Db.S(s,2);
-                    List<Entry> entries;
-                    if(!blocks.TryGetValue(pid+"/"+born,out entries))return;
-                    Decode(Db.Bytes(s,3),h,h+3599,(time,values)=>entries.Add(new Entry{
-                        Pid=pid,Born=born,First=time,Last=time,Name=name,V=(long[])values.Clone()}));
-                    entries.Sort((x,y)=>x.First.CompareTo(y.First));
+                db.Run("SELECT p,b,data FROM series WHERE h="+h,s=>{
+                    string key=Db.N(s,0)+"/"+Db.N(s,1);
+                    HourBlock block;
+                    if(blocks.TryGetValue(key,out block))blocks[key]=block.Merge(h,Db.Bytes(s,2));
                 });
-                foreach(var a in blocks.Values){
-                    var p=a[0];
-                    var stats=new Instance();foreach(var item in a)stats.Include(item.First,item.V);
+                foreach(var block in blocks.Values){
+                    var stats=block.Stats;
                     string numbers=String.Join(",",new long[]{stats.CpuSum,stats.CpuN,stats.CpuMax,stats.GpuSum,stats.GpuN,stats.GpuMax,stats.RamMax,stats.VramMax});
-                    db.Run("INSERT OR REPLACE INTO series VALUES("+h+","+p.Pid+","+p.Born+",?2,"+p.First+","+a.Last().Last+",?1,"+numbers+")",null,Vector(a,h),p.Name);
+                    db.Run("INSERT OR REPLACE INTO series VALUES("+h+","+stats.Pid+","+stats.Born+",?2,"+stats.First+","+stats.Last+",?1,"+numbers+")",null,block.Finish(),stats.Name);
                 }
                 db.Run("UPDATE ticks SET raw=NULL WHERE "+where);
                 db.Run("COMMIT");

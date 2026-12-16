@@ -99,7 +99,40 @@ namespace CpuWatch {
         public int Pid;
         public string Device;
     }
-    class MonitorData {
+    class MonitorData : IDisposable {
+        GpuCounters engineQuery,processQuery,adapterQuery;
+        DateTime nativeRetry,engineRetry,processRetry,adapterRetry;
+        internal bool NativeProcesses {get{return nativeRetry==DateTime.MinValue;}}
+        internal bool NativeGpu {get{return engineQuery!=null;}}
+        public void Dispose(){
+            foreach(var q in new[]{engineQuery,processQuery,adapterQuery})if(q!=null)q.Dispose();
+        }
+        List<Reading> Processes(){
+            if(DateTime.UtcNow>=nativeRetry)try{
+                var r=ProcessSnapshot.Read();nativeRetry=DateTime.MinValue;return r;
+            }catch(Exception){nativeRetry=DateTime.UtcNow.AddMinutes(5);}
+            return Sampler.Read();
+        }
+        static bool Fast(ref GpuCounters query,ref DateTime retry,string group,Action<int,string,long> receive){
+            if(DateTime.UtcNow<retry)return false;
+            try{
+                if(query==null)query=new GpuCounters(group,group=="GPU Engine"?new[]{"Running Time"}:new[]{"Dedicated Usage","Shared Usage"});
+                query.Read(receive);
+                return true;
+            }catch(Exception){
+                if(query!=null)query.Dispose();query=null;
+                retry=DateTime.UtcNow.AddMinutes(5);return false;
+            }
+        }
+        bool FastMemory(Dictionary<int,Entry> byPid){
+            if(Fast(ref processQuery,ref processRetry,"GPU Process Memory",(i,name,v)=>{
+                int split=name.IndexOf('_',4),pid;Entry item;
+                if(split>4&&Int32.TryParse(name.Substring(4,split-4),out pid)&&byPid.TryGetValue(pid,out item))
+                    item.V[3+i]+=v/1024;
+            }))return true;
+            foreach(var item in byPid.Values)item.V[3]=item.V[4]=0;
+            return false;
+        }
         [StructLayout(LayoutKind.Sequential)]
         struct Memory { public uint Length,Load; public ulong Total,Free,Page,PageFree,Virtual,VirtualFree,Extended; }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref Memory m);
@@ -110,6 +143,10 @@ namespace CpuWatch {
         // Read each physical adapter once. Never use a sum of process counters as a fallback.
         void ReadAdapterMemory(Frame f){
             long video=-1,shared=-1;
+            var totals=new long[2];
+            if(Fast(ref adapterQuery,ref adapterRetry,"GPU Adapter Memory",(i,name,v)=>totals[i]=checked(totals[i]+v))){
+                SetAdapterMemory(f,totals[0]/1024,totals[1]/1024);return;
+            }
             if(DateTime.UtcNow>=retryAdapters)try{
                 long dedicatedBytes=0,sharedBytes=0;
                 var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -132,8 +169,15 @@ namespace CpuWatch {
                 for(int m=3;m<=4;m++)if(f.V[m]>=0&&p.V[m]>f.V[m])p.V[m]=-1;
         }
         public List<Reading> Readings;
-        static Dictionary<string,Engine> Gpu(){
+        Dictionary<string,Engine> Gpu(){
             var result=new Dictionary<string,Engine>();
+            long stamp=DateTime.UtcNow.ToFileTimeUtc();
+            if(Fast(ref engineQuery,ref engineRetry,"GPU Engine",(i,name,v)=>{
+                int sep=name.IndexOf("_luid_",StringComparison.Ordinal),id;
+                if(sep>4&&int.TryParse(name.Substring(4,sep-4),out id))
+                    result[name]=new Engine{Time=stamp,Busy=unchecked((ulong)v),Pid=id,Device=name.Substring(sep)};
+            })&&result.Count>0)return result;
+            result.Clear();
             using(var q=new ManagementObjectSearcher("SELECT Name,RunningTime,Timestamp_Sys100NS FROM Win32_PerfRawData_GPUPerformanceCounters_GPUEngine"))
             using(var rows=Timed(q))
             foreach(ManagementBaseObject r in rows)using(r){
@@ -146,7 +190,7 @@ namespace CpuWatch {
         }
         static ManagementObjectCollection Timed(ManagementObjectSearcher q){
             q.Options.Timeout=TimeSpan.FromSeconds(5);
-            q.Options.ReturnImmediately=true;q.Options.Rewindable=false;
+            q.Options.ReturnImmediately=true;q.Options.Rewindable=false;q.Options.BlockSize=64;
             return q.Get();
         }
         internal void GpuIntervals(Frame f,Dictionary<int,Entry> byPid,Dictionary<string,Engine> now){
@@ -181,7 +225,7 @@ namespace CpuWatch {
         }
         static long Rate(long a,long b,double sec){return a<b?-1:(long)Math.Round((a-b)/sec);}
         public Frame Read(Detector detector,out Snapshot snap){
-            Readings=Sampler.Read();
+            Readings=Processes();
             snap=detector.Sample(Readings);
             var f=new Frame{T=Frame.Unix(DateTime.UtcNow)};
             f.V[0]=(long)Math.Round(snap.Total*100);
@@ -209,8 +253,8 @@ namespace CpuWatch {
             if(DateTime.UtcNow>=retryEngine)try{
                 GpuIntervals(f,byPid,Gpu());
             }catch(Exception){engines.Clear();retryEngine=DateTime.UtcNow.AddMinutes(5);}
-            bool available=false;
-            if(DateTime.UtcNow>=retryMemory)try{
+            bool available=FastMemory(byPid);
+            if(!available&&DateTime.UtcNow>=retryMemory)try{
                 using(var q=new ManagementObjectSearcher("SELECT Name,DedicatedUsage,SharedUsage FROM Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory"))
                 using(var rows=Timed(q))foreach(ManagementBaseObject r in rows)using(r){
                     var parts=((string)r["Name"]).Split('_');int pid;Entry item;

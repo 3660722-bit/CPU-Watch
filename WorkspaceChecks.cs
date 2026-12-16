@@ -94,6 +94,18 @@ namespace CpuWatch {
                     var mini=Get<CompactView>(app,"compact");
                     var desk=Get<WorkspaceView>(app,"workspace");
                     var dash=Get<Dashboard>(app,"dashboard");
+                    var frequency=Get<Sampling>(app,"sampling");
+                    Check(frequency.Seconds==2&&mini.sampleMode.Right<Get<Pulse>(mini,"cpu").Left,"visible auto and header spacing");
+                    using(var choices=new ContextMenuStrip()){
+                        frequency.Fill(choices);
+                        choices.Items[0].PerformClick();
+                        Check(frequency.Seconds==10&&mini.sampleMode.Text==desk.sampleMode.Text,"eco from menu in both views");
+                    }
+                    frequency.Select(SamplingMode.Auto);
+                    root.Hide();Pump(20);
+                    Check(frequency.Seconds==10,"hidden auto interval");
+                    app.Show();Pump(20);
+                    Check(frequency.Seconds==2,"restored auto interval");
                     mini.UpdateFrame(f,new Snapshot(),"");
                     Check(mini.Controls["language"].Visible,"compact flag");
                     var toggle=(Button)mini.Controls["autoBalance"];

@@ -16,7 +16,7 @@ namespace CpuWatch {
         // Process.TotalProcessorTime can miss system services without elevation.
         static ManagementObjectCollection Query(ManagementObjectSearcher search){
             search.Options.Timeout=TimeSpan.FromSeconds(6);
-            search.Options.ReturnImmediately=true;search.Options.Rewindable=false;
+            search.Options.ReturnImmediately=true;search.Options.Rewindable=false;search.Options.BlockSize=64;
             return search.Get();
         }
         public static List<Reading> Read() {

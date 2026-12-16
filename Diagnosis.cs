@@ -196,7 +196,7 @@ namespace CpuWatch {
             b.AppendLine(Lang.T("## Что происходило рядом","## Nearby activity"));
             if(context==null||context.Peaks==null)b.AppendLine(Lang.T("Нет замеров ресурсов в пределах ±2 минут.","No resource samples within ±2 minutes."));
             else{
-                b.AppendLine(Lang.T("Замеры всего ПК за ±2 мин. До события включительно  ","System samples within ±2 min. Up to and including the event  ")+context.Before+Lang.T(", после  ",", after  ")+context.After+Lang.T(". Интервал около 10 секунд.",". Approximately 10 seconds between samples."));
+                b.AppendLine(Lang.T("Замеры всего ПК за ±2 мин. До события включительно  ","System samples within ±2 min. Up to and including the event  ")+context.Before+Lang.T(", после  ",", after  ")+context.After+Lang.T(". Интервал замеров — 2 или 10 секунд.",". Samples every 2 or 10 seconds."));
                 b.AppendLine(Lang.T("Максимумы по всему ПК в этом окне  ","System-wide peaks in this window  ")+context.Peaks);
                 if(context.Closest!=null){
                     b.AppendLine(Lang.T("Ближайший замер всего ПК  ","Nearest system sample  ")+Frame.Local(context.Closest.T).ToString("HH:mm:ss"));

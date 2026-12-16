@@ -226,6 +226,7 @@ namespace CpuWatch {
     sealed class CompactView:MonitorPanel {
         readonly Label status,stamp;
         readonly Pulse cpu,gpu;
+        internal readonly Button sampleMode;
         readonly DataGridView list;
         readonly CoreMap map;
         readonly Button cores,alerts;
@@ -263,6 +264,11 @@ namespace CpuWatch {
         }
         protected override void OnLayout(LayoutEventArgs e){
             base.OnLayout(e);
+            if(sampleMode!=null&&cpu!=null&&gpu!=null){
+                int x=sampleMode.Right+S(7),w=Math.Max(0,ClientSize.Width-x-S(24));
+                cpu.SetBounds(x,S(9),w/2,S(38));
+                gpu.SetBounds(x+w/2+S(7),S(9),w-w/2,S(38));
+            }
             if(map!=null&&list!=null&&stamp!=null)PositionMap();
         }
         void PositionMap(){
@@ -306,6 +312,8 @@ namespace CpuWatch {
             var br=AnchorStyles.Bottom|AnchorStyles.Right;
             Place(Ui.Brand(),18,8,175,40,tl);
             Place(Lang.Picker(code=>ChangeLanguage(code)),190,13,46,30,tl);
+            sampleMode=Place(Ui.Button("",delegate{}),242,13,108,30,tl);
+            sampleMode.Name="samplingMode";
             cpu=Place(new Pulse(0),287,9,153,38,tr);
             gpu=Place(new Pulse(1),447,9,166,38,tr);
             status=Place(Ui.Label("…",9,Style.Muted),17,49,76,28,tl|tr);
@@ -387,7 +395,7 @@ namespace CpuWatch {
                 Order();
             };
             list.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&list.CurrentCell!=null){e.Handled=true;Open(list.CurrentCell.RowIndex);}};
-            stamp=Place(Ui.Label(Lang.T("Обновление каждые 10 секунд","Refresh every 10 seconds"),9,Style.Muted),17,354,596,31,bl|br);
+            stamp=Place(Ui.Label(Lang.T("Собираю замер…","Collecting a sample…"),9,Style.Muted),17,354,596,31,bl|br);
             Place(Ui.Button(Lang.T("Журнал","Log"),log),17,393,94,36,bl);
             Place(Ui.Button(Lang.T("Диспетчер задач","Task Manager"),task),120,393,159,36,bl);
             Place(Ui.Button(Lang.T("В трей","To tray"),hide),362,393,91,36,br);

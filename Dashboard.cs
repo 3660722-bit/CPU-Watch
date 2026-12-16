@@ -232,7 +232,7 @@ namespace CpuWatch {
                 ChangeRange(next,anchor);
             };
             chart.Zoom=t=>{int next=Math.Max(0,span-1);ChangeRange(next,t+widths[next]/2);Pick(t);};
-            detail=LabelAt(19,332,1185,30,Lang.T("Первый замер через 10 секунд","First sample in 10 seconds"),10,Style.Muted);
+            detail=LabelAt(19,332,1185,30,Lang.T("Собираю замер…","Collecting a sample…"),10,Style.Muted);
             modes[0]=Btn(18,367,98,32,Lang.T("Снимок","Snapshot"),()=>SetMode(0));
             modes[1]=Btn(121,367,128,32,Lang.T("Статистика","Statistics"),()=>SetMode(1));
             modes[2]=Btn(254,367,96,32,Lang.T("Запуски","Starts"),()=>SetMode(2));
