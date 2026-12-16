@@ -4,6 +4,10 @@ namespace CpuWatch {
     // English lookup keys include the spacing used by inline labels and reports.
     internal static class Spanish {
         internal static readonly Dictionary<string,string> Text=new Dictionary<string,string>{
+            {"Synapse repeatedly toggles the BlackWidow V4 Pro wrist rest state. Group CPU ","Synapse cambia repetidamente el estado del reposamuñecas BlackWidow V4 Pro. CPU del grupo "},
+            {"Detach the wrist rest for a minute. Compare RazerAppEngine group CPU and Write before and after.","Desconecta el reposamuñecas un minuto. Compara CPU y Write del grupo RazerAppEngine antes y después."},
+            {"Group of {0} processes · average CPU {1} cores over {2} min.","Grupo de {0} procesos · CPU media de {1} núcleos durante {2} min."},
+            {"Expand the snapshot group. Check CPU for the parent and its same-name children.","Expande el grupo en la captura. Revisa la CPU del proceso principal y de sus hijos con el mismo nombre."},
             {"Open","Abrir"},
             {"Thread ended or inaccessible","Hilo terminado o inaccesible"},
             {"  · already preferred","  · ya preferido"},

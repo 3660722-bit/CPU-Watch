@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.4.3.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.4.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -262,7 +262,7 @@ namespace CpuWatch {
                 try{form.BeginInvoke(new Action(()=>{
                     if(exiting||rules.Setting(key)!=factor||!rules.Enabled(target))return;
                     MarkAlert(key,factor,target);
-                    Log("[WATCH] "+message);
+                    Log("[WATCH] "+(target.FamilyCode==null?message:target.WatchMessage()));
                     Notify(target,key,factor,Lang.T("CPU Watch · Проверьте диагностику","CPU Watch · Check Diagnostics"),message);
                 }));}catch(InvalidOperationException){}
             };

@@ -10,6 +10,24 @@ using System.Threading;
 
 namespace CpuWatch {
     sealed class Signal {
+        public const string Wrist="WRIST",CpuFamily="CPU-GROUP",HeavyFamily="CPU-GROUP-HIGH",DiskFamily="DISK-GROUP";
+        public string FamilyCode;
+        public string WatchMessage(){
+            return Subject+" · "+(FamilyCode==null?"":"["+FamilyCode+"] ")+Note;
+        }
+        internal static Signal Watch(long time,string message){
+            var s=new Signal{Time=time,Source="CPU Watch",Type=Lang.T("Предупреждения","Warnings"),
+                Subject=Evidence.Clean(message.Split('·')[0]),Note=message};
+            int pos=message.IndexOf(" · [",StringComparison.Ordinal);
+            if(pos<0)return s;
+            int end=message.IndexOf("] ",pos+4,StringComparison.Ordinal);
+            if(end<0)return s;
+            string code=message.Substring(pos+4,end-pos-4);
+            if(code!=Wrist&&code!=CpuFamily&&code!=HeavyFamily&&code!=DiskFamily)return s;
+            s.FamilyCode=code;s.Critical=code==HeavyFamily||code==DiskFamily;
+            s.Metric=code==DiskFamily?6:0;s.Type=Lang.T("Нагрузка","Load");s.Note=message.Substring(end+2);
+            return s;
+        }
         public long Time,Record,Stop,Born;
         public string EventImage;
         public List<Dot> Curve;
@@ -29,7 +47,7 @@ namespace CpuWatch {
         public int Metric;
         public string Clock {get{return Frame.Local(Time).ToString("dd MMM HH:mm:ss");}}
         public bool Crash {get{return Type==Lang.T("Службы","Services")||Type==Lang.T("Падения","Crashes");}}
-        public string Key {get{return Type+"|"+Subject+(Critical&&Metric==6?"|write":"")+(Type==Lang.T("Система","System")?"|"+Id:"")+(Run==null?"":"|"+Run.Key+"|"+Metric);}}
+        public string Key {get{return Type+"|"+Subject+(FamilyCode==null?"":"|"+FamilyCode)+(Critical&&Metric==6?"|write":"")+(Type==Lang.T("Система","System")?"|"+Id:"")+(Run==null?"":"|"+Run.Key+"|"+Metric);}}
     }
     sealed class Incident {
         public List<Signal> Items;
@@ -93,7 +111,8 @@ namespace CpuWatch {
                 if(i-j+1>Burst){Burst=i-j+1;PeakTime=Items[j].Time;}
             }
             var e=Latest;
-            if(e.Crash)Priority=Burst>=3?5:3;
+            if(e.FamilyCode!=null)Priority=e.Critical||e.FamilyCode==Signal.Wrist?4:2;
+            else if(e.Crash)Priority=Burst>=3?5:3;
             else if(e.Type==Lang.T("Рост ресурсов","Resource growth"))Priority=4;
             else if(e.Type==Lang.T("Запуски","Starts")){
                 restarts=Repeats(Items);
@@ -201,7 +220,7 @@ namespace CpuWatch {
                         var match=Regex.Match(line,@"(?:Длительная нагрузка|Sustained load|Carga sostenida) · (.*?)  PID (\d+)");
                         int pid;
                         if(match.Success&&Int32.TryParse(match.Groups[2].Value,out pid))All.Add(new Signal{Time=t,Pid=pid,Source="CPU Watch",Type=Lang.T("Нагрузка","Load"),Subject=Clean(match.Groups[1].Value),Note=Lang.T("Длительная нагрузка CPU","Sustained CPU load")});
-                        if(line.Contains("   [WATCH] "))All.Add(new Signal{Time=t,Source="CPU Watch",Type=Lang.T("Предупреждения","Warnings"),Subject=Clean(line.Substring(line.IndexOf("[WATCH] ")+8).Split('·')[0]),Note=line.Substring(line.IndexOf("[WATCH] ")+8)});
+                        if(line.Contains("   [WATCH] "))All.Add(Signal.Watch(t,line.Substring(line.IndexOf("[WATCH] ")+8)));
                     }
                 }
             }

@@ -78,6 +78,7 @@ namespace CpuWatch {
         }
     }
     class Entry : Instance {
+        public Signal FamilyAlert; // live marker on the root only, never a per-PID measurement
         public long CommitKiB; // live only
         public int RenderLoad; // Live 3D/compute only, in basis points. Never stored in the archive.
         public long[] V=new long[10]; // CPU and GPU basis points, resident KiB, dedicated and shared GPU KiB, I/O B/s, threads, private KiB, handles

@@ -166,6 +166,13 @@ namespace CpuWatch {
                     instances[p.Key]=new Incident(new[]{new Signal{Subject=p.Name,Type=Lang.T("Нагрузка","Load"),Time=frame.T,
                         Note=Lang.T("Нагрузка от 0,85 ядра · ","At least 0.85 cores · ")+(int)(load.Seconds/60)+Lang.T(" мин"," min")}});
             }
+            foreach(var root in frame.Rows.Where(p=>p.FamilyAlert!=null)){
+                var group=new Incident(new[]{root.FamilyAlert});
+                group.ApplyRule(rules);
+                Incident other;
+                if(group.Priority>0&&(!instances.TryGetValue(root.Key,out other)||group.Priority>other.Priority))
+                    instances[root.Key]=group;
+            }
             if(instances.Count==0&&apps.Count==0)return result;
             foreach(var p in frame.Rows){
                 Incident best=null,specific;

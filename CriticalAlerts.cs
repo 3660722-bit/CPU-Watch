@@ -56,7 +56,7 @@ namespace CpuWatch {
     }
 
     // One owner (the sampling worker). Only the usual ten-second samples advance time.
-    sealed class CriticalAlerts {
+    sealed partial class CriticalAlerts {
         readonly AlertRules rules;
         readonly Archive archive;
         readonly int cores;
@@ -86,6 +86,7 @@ namespace CpuWatch {
         }
         sealed class State {
             public long Born,Seen;
+            public int HotSeconds;
             public Streak Cpu,Bytes,Ops;
             public bool DiskBlocked;
             public long PressureSince;
@@ -126,6 +127,8 @@ namespace CpuWatch {
                 if(!same)active[row.Pid]=state=new State{Born=row.Born,DiskBlocked=true};
                 state.Seen=now;
                 bool blocked=front==row.Pid||rules.IsGame(row.Name);
+                state.HotSeconds=cpu&&same&&row.V[0]*cores/10000.0>=Detector.Threshold
+                    ?state.HotSeconds+dt:0;
                 if(ram&&row.CommitKiB>0&&!blocked)CheckMemory(state,row,frame);
                 else{state.Commits=null;state.PressureSince=state.NextCommit=0;}
                 if(!cpu||blocked||row.V[0]<0)state.Cpu=new Streak();
@@ -153,6 +156,7 @@ namespace CpuWatch {
                 }else state.Bytes=state.Ops=new Streak();
                 state.DiskBlocked=blocked;
             }
+            ObserveFamilies(frame,front,dt,cpu,disk,refresh,current);
             if(refresh){prior=current;diskTime=now;}
             foreach(var id in active.Where(p=>p.Value.Seen!=now).Select(p=>p.Key).ToList())active.Remove(id);
             if(archive!=null&&now>=nextHandles&&rules.Mode(AlertKind.Handles)>0){

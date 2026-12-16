@@ -24,6 +24,12 @@ namespace CpuWatch {
         public static IncidentSummary Describe(Incident g,int restarts){
             var e=g.Latest;
             int n=g.Items.Count;
+            if(e.FamilyCode==Signal.Wrist)return new IncidentSummary(e.Note,
+                Lang.T("Отсоедините подставку на минуту. Сравните CPU и Write группы RazerAppEngine до и после.",
+                       "Detach the wrist rest for a minute. Compare RazerAppEngine group CPU and Write before and after."));
+            if(e.FamilyCode==Signal.CpuFamily||e.FamilyCode==Signal.HeavyFamily)return new IncidentSummary(e.Note,
+                Lang.T("Разверните группу в снимке. Проверьте CPU родителя и дочерних процессов с тем же именем.",
+                       "Expand the snapshot group. Check CPU for the parent and its same-name children."));
             if(e.Type==Lang.T("Службы","Services")){
                 int plans=g.Items.Count(x=>x.Recovery);
                 string text=Lang.T("Служба неожиданно остановилась ","The service stopped unexpectedly ")+Times(n)+"."+Peak(g);

@@ -25,6 +25,98 @@ namespace CpuWatch{
         Check(!confirm(razer.Select(d=>new Dot(d.Time,67414+Math.Min(6300,d.Time)*4)),7200),"a flat idle tail cannot qualify");
         Check(!confirm(razer,7210),"stale sample cannot qualify");
     }
+    static void FamilyChecks(){
+        var dir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"CpuWatch-family-"+Guid.NewGuid().ToString("N"));
+        var rules=new AlertRules(dir);
+        var events=new List<Signal>();
+        var monitor=new CriticalAlerts(rules,null,24,events.Add);
+        var f=new Frame{T=100000};
+        var root=new Entry{Pid=42,Born=100,Name="Split"};
+        var child=new Entry{Pid=43,Born=101,Name="Split",Parent=new Creator{Pid=42,Born=100}};
+        f.Rows.Add(root);f.Rows.Add(child);
+        int reads=0,probes=0;
+        monitor.CheckWrist=t=>{probes++;return true;};
+        root.V[0]=child.V[0]=210;
+        root.V[6]=child.V[6]=2000000;
+        Action<int> tick=front=>{
+            f.T+=10;
+            monitor.Observe(f,front,()=>{
+                reads++;
+                return f.Rows.ToDictionary(p=>p.Pid,p=>new DiskWrites{Born=p.Born,Bytes=f.T*600000L});
+            });
+        };
+        for(int i=0;i<=720;i++)tick(0);
+        Check(reads==121&&probes==0&&events.Count==3&&events[0].Time==103610&&events[0].FamilyCode==Signal.CpuFamily&&
+            !rules.Popup(events[0],()=>0)&&events[1].FamilyCode==Signal.HeavyFamily&&events[2].FamilyCode==Signal.DiskFamily,
+            "split CPU and real disk activity, separate quiet and critical thresholds, no extra sampling");
+        Check(root.FamilyAlert!=null&&child.FamilyAlert==null&&events.All(s=>s.MeasuredRun==null)&&
+            events.All(s=>Signal.Watch(s.Time,s.WatchMessage()).Key==s.Key),"family alerts survive log round trip without blaming one PID");
+        using(var warnings=new Warnings((m,k,x)=>{},rules)){
+            var marks=warnings.Markers(f,new Snapshot());
+            Check(marks.Count==1&&marks[root.Pid].Priority==4,"actionable group marker on the verified root");
+        }
+        tick(43);
+        Check(root.FamilyAlert==null,"foreground child clears background family marker");
+        events.Clear();monitor=new CriticalAlerts(rules,null,24,events.Add);
+        for(int i=0;i<=360;i++){
+            root.V[0]=i%2==0?416:0;child.V[0]=416-root.V[0];tick(0);
+        }
+        Check(events.Count==1&&events[0].FamilyCode==Signal.CpuFamily,"alternating busy PIDs trigger a single family alert");
+        events.Clear();monitor=new CriticalAlerts(rules,null,24,events.Add);
+        for(int i=0;i<=360;i++)tick(0);
+        Check(events.Count==0,"one continuously busy PID does not duplicate its ordinary CPU alert");
+        root.V[0]=child.V[0]=210;
+        events.Clear();monitor=new CriticalAlerts(rules,null,24,events.Add);
+        monitor.CheckWrist=t=>{probes++;return true;};
+        root.Name=child.Name="RazerAppEngine";
+        child.Parent.Born=99;
+        for(int i=0;i<13;i++)tick(0);
+        child.Parent.Born=100;
+        for(int i=0;i<13;i++)tick(43);
+        for(int i=0;i<6;i++)tick(0);
+        f.T+=30;
+        for(int i=0;i<6;i++)tick(0);
+        Check(events.Count==0&&probes==0,"unrelated PID, foreground renderer, gap and short spikes cannot trigger wrist check");
+        for(int i=0;i<6;i++)tick(0);
+        Check(events.Count==1&&probes==1&&events[0].FamilyCode==Signal.Wrist&&
+            new Incident(new[]{Signal.Watch(f.T,events[0].WatchMessage())}).Summary.Advice.Contains("подставку"),
+            "Razer evidence after a full minute, bounded probe and actionable diagnosis");
+        child.V[6]=root.V[6]=0;
+        for(int i=0;i<12;i++)tick(0);
+        Check(root.FamilyAlert==null&&probes==1,"Razer recovery clears marker and stops file access");
+        child.V[6]=root.V[6]=2000000;
+        rules.Set(AlertRules.Key(root.Name),0);
+        for(int i=0;i<13;i++)tick(0);
+        rules.Set(AlertRules.Key(root.Name),AlertRules.Game);
+        for(int i=0;i<13;i++)tick(0);
+        Check(probes==1,"muted and game families skip wrist checks");
+        rules.Set(AlertRules.Key(root.Name),1);
+        foreach(int category in new[]{0,8}){
+            rules.Configure("n:mode"+category,0);
+            for(int i=0;i<12;i++)tick(0);
+            rules.Configure("n:mode"+category,2);
+        }
+        Check(probes==1,"disabled CPU or disk checks prevent Synapse file access");
+        for(int i=0;i<5;i++)tick(0);
+        child.Parent.Born=root.Born=99;
+        for(int i=0;i<6;i++)tick(0);
+        Check(probes==1,"recycled root PID restarts family observation");
+        tick(0);
+        Check(probes==2&&events.Count==1,"reconfirmed incident has a per-app cooldown");
+        var nowLocal=new DateTime(2026,12,16,3,24,52);
+        Func<int,int,int,bool> wrist=(step,age,flip)=>{
+            var text=new System.Text.StringBuilder();
+            for(int i=0;i<=30;i++){
+                text.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                    "[{0:yyyy/MM/dd HH:mm:ss.fff}] info: HardwareEventHandler.onWristRestChange() productId:653, instanceId:{{test}}, isWristRestConnected:{1} ==>\r\n",
+                    nowLocal.AddMilliseconds((i-30)*step).AddSeconds(-age),i%2*flip);
+            }
+            using(var stream=new System.IO.MemoryStream(System.Text.Encoding.ASCII.GetBytes(text.ToString())))
+                return RazerWrist.Alternating(stream,nowLocal);
+        };
+        Check(wrist(32,0,1)&&!wrist(32,60,1)&&!wrist(32,0,0)&&!wrist(500,0,1),
+            "only fresh rapid alternating BlackWidow rest events qualify");
+    }
     static void CriticalChecks(){
         var dir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"CpuWatch-quiet-"+Guid.NewGuid().ToString("N"));
         var rules=new AlertRules(dir);
@@ -177,6 +269,7 @@ namespace CpuWatch{
         CoreUsageChecks();
         SmartRestartChecks();
         CriticalChecks();
+        FamilyChecks();
         Tick(0);
         for(int i=0;i<359;i++)if(Tick(1).Alerts.Count>0)throw new Exception("early");
         var s=Tick(1);Check(s.Alerts.Count==1 && s.Rows[0].Seconds==3600 && Math.Abs(s.Total-8.3333)<.001,"one core sustained, 24 logical CPUs");

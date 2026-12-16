@@ -4,7 +4,7 @@
 
 Click a spike from yesterday to see which processes were running, how much CPU, GPU and RAM they used, and what Windows logged around that time. CPU Watch keeps up to **30 days of history on your PC**, including processes that have already exited.
 
-[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.3/CPU-Watch-2.4.3-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.4/CPU-Watch-2.4.4-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 ## Two busy cores. Six waiting. Can Windows spread the work?
 
@@ -15,6 +15,23 @@ Click a spike from yesterday to see which processes were running, how much CPU, 
 Switch on **Auto** beside **Core optimization** in Compact. CPU Watch compares core loads over an hour, a day or a week. At a scheduled check it can suggest a less busy core for one eligible background thread, keeping P-cores with P-cores and E-cores with E-cores. Windows keeps control. CPU Watch checks the result and restores the original preference if the change falls short. [How the trial works](#core-optimization)
 
 ## What we caught in testing
+
+### Why did a keyboard wrist rest show up in a CPU investigation?
+
+CPU Watch showed **13 RazerAppEngine processes using 13.12% CPU together** on a 24-thread PC. That's the equivalent of just over three logical cores. The Synapse log supplied the clue. It reported the BlackWidow V4 Pro wrist rest connecting and disconnecting about **31 times per second**.
+
+We detached the wrist rest and compared two five-minute windows in CPU Watch.
+
+| RazerAppEngine, all 13 processes | Before | After |
+| --- | ---: | ---: |
+| Average CPU | 13.12% | 0.28% |
+| Average Write I/O | 37.1 MB/s | 38.6 KB/s |
+
+We reattached the wrist rest during the second window. The loop didn't return, and CPU averaged **0.42%** over a later five-minute window. Whether the contacts, firmware or Synapse caused the loop on this PC remains open. Write I/O includes device and network traffic.
+
+**In 2.4.4**, CPU Watch checks for this pattern and suggests the same test when it finds fresh evidence. The check leaves Synapse running.
+
+### Other findings
 
 | Clue | What we found |
 | --- | --- |
@@ -30,7 +47,9 @@ These are individual observations from development. A warning gives you a proces
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
 
-## CPU Watch 2.4.3
+## CPU Watch 2.4.4
+
+**Distributed background load** now shows up in Anomalies. CPU Watch adds up CPU use and disk writes across a parent and its same-name children, even when each process stays below the alert threshold. Expand the group in Snapshot to see which processes are contributing.
 
 **Right-click a CPU core** in Compact and choose **Measure 5 s**. The portable edition requests administrator access for a short-lived, read-only collector. The results window stays at CPU Watch’s normal privilege level. Select a process to see its time on other cores during those same five seconds. Percentages are relative to each physical core, including its SMT siblings. Idle and unknown time are separate. Interrupts can affect the figures. A single Windows processor group and a known core layout are required.
 
@@ -82,7 +101,11 @@ In Diagnostics, right-click a group on the left for its latest event or a specif
 
 Choose Off, In app only or In app + Windows separately for each category. Starts and hangs have in-app indicators only. Windows defaults to Critical only. Choose By category to restore ordinary pop-ups or Off to silence all pop-ups while keeping history.
 
-Critical notices require a single process lifetime. At defaults, watch for two hours of sustained background CPU (at least 90% of one logical core in every ten-minute block, each sample capped at one core), an established trend of at least 8,000 additional Handles, or sustained background disk writes. Disk writes require at least 1 MiB/s or 50 write operations per second for 90% of each ten-minute block, using minute deltas. Only per-process disk counters qualify. Missing counters suppress alerts. The regular Write chart also includes network and device I/O. Gaps above 25 seconds break continuity. Critical alerts are limited to one per app name and reason per 24 hours of the current monitoring session. Restart settings are independent.
+CPU Watch also totals CPU and disk writes across a parent and its same-name descendants. It verifies PID and creation time along each link. Unrelated instances stay separate. Foreground activity in the group, a new root or a sampling gap over 25 seconds resets group tracking. Games and muted apps skip group checks. Sustained distributed load of at least 0.85 cores triggers an in-app alert after an hour by default.
+
+When background RazerAppEngine processes use at least 0.85 cores and show at least 1 MiB/s Write for a minute, CPU Watch checks for rapid BlackWidow V4 Pro wrist rest toggles in recent Synapse logs. Diagnostics can suggest a detachable wrist rest test. This requires both CPU and disk write checks, respects the app threshold multiplier and never restarts Synapse.
+
+Critical notices at defaults require two hours of sustained background CPU (at least 90% of one logical core in every ten-minute block, each sample capped at one core), an established trend of at least 8,000 additional Handles, or sustained background disk writes. Disk writes require at least 1 MiB/s or 50 write operations per second for 90% of each ten-minute block, using minute deltas. Only per-process disk counters qualify. Missing counters suppress alerts. The regular Write chart also includes network and device I/O. Gaps above 25 seconds break continuity. Critical alerts are limited to one per app name and reason per 24 hours of the current monitoring session. Restart settings are independent.
 
 Default triggers are 60 minutes at 0.85 cores or more, a five-minute increase of 2,000 handles or 2 GiB of private RAM or VRAM, and 50 starts in five minutes. The repeated failure threshold stays at three in five minutes.
 

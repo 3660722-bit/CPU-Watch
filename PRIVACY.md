@@ -1,8 +1,10 @@
 # CPU Watch · Privacy / Конфиденциальность
 
-Loginov LLC · CPU Watch 2.4.3 · 2026-12-14
+Loginov LLC · CPU Watch 2.4.4 · 2026-12-16
 
 ## English
+
+When RazerAppEngine has sustained high background CPU and Write activity, CPU Watch can read up to 256 KiB each from the ends of two recent local Synapse lighting-engine logs once a minute to detect repeated BlackWidow V4 Pro wrist rest connection changes. Only the diagnostic conclusion and load are logged. Raw Synapse entries and device IDs are neither saved nor sent. Turning off CPU or disk write alerts or muting RazerAppEngine disables this check.
 
 CPU Watch keeps aggregate per-core utilization and sample durations locally for seven days, with hourly cleanup. An optional five-second core sample uses Windows scheduler events and local thread snapshots to calculate process shares in memory. The collector sends thread IDs and timing totals to the local monitor. CPU Watch does not save or upload this trace. Manual core preferences stay in memory until undone, thread termination or exit.
 
@@ -19,6 +21,8 @@ Report previews hide process and service names by default. Review the content be
 Questions or deletion help: [CPU Watch support](https://github.com/3660722-bit/CPU-Watch/issues). Issues are public. Please omit personal details and raw logs.
 
 ## Русский
+
+При длительной высокой фоновой нагрузке CPU и Write от RazerAppEngine программа может раз в минуту прочитать до 256 КиБ с конца каждого из двух свежих локальных журналов lighting-engine в Synapse. Проверка выявляет частые изменения состояния подставки BlackWidow V4 Pro. В журнал CPU Watch попадают только вывод и нагрузка. Исходные записи Synapse и идентификаторы устройств не сохраняются и не отправляются. Для отключения проверки выключите предупреждения CPU либо записи на диск или заглушите RazerAppEngine.
 
 Замеры Private Commit для предупреждения о нехватке RAM хранятся в памяти до десяти минут. В предупреждение могут попасть величина роста и объём доступной RAM. CPU Watch хранит на вашем ПК имена и идентификаторы процессов, время событий, показатели нагрузки, предупреждения, метки зависаний и настройки. Диагностика читает доступные события Windows, отчёты о сбоях и выбранные вами текстовые журналы. Они могут содержать персональные сведения, например имена пользователей или пути к файлам. Дополнительные функции переносной версии могут записывать запуски и завершения процессов и объёмы их сетевого трафика.
 
