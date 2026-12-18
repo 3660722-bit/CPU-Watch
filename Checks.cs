@@ -312,6 +312,14 @@ namespace CpuWatch{
         try{
         CoreUsageChecks();
         SamplingChecks();
+        Check(TaskItem.Image(@"""C:\Test Path\app.exe"" --private argument")==@"C:\Test Path\app.exe"&&
+            TaskItem.Image(@"C:\Test Path\app.exe /a")==@"C:\Test Path\app.exe","startup hides arguments");
+        Check(TaskItem.State(null)=="—"&&TaskItem.State(new byte[12])=="—","unknown startup status");
+        Check(TaskActions.Priority(new Instance{Pid=4,Born=1})==0&&TaskActions.Priority(null)==0,"no system or missing priority target");
+        using(var me=System.Diagnostics.Process.GetCurrentProcess()){
+            var dead=new Instance{Pid=me.Id,Born=me.StartTime.ToFileTimeUtc()-1,Name=me.ProcessName};
+            Check(ProcessMenu.ImagePath(dead)==null&&TaskActions.Priority(dead)==0&&ForceStop.Resolve(dead)==null,"reused PID has no actions");
+        }
         SmartRestartChecks();
         CriticalChecks();
         FamilyChecks();

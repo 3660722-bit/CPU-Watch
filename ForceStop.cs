@@ -22,7 +22,7 @@ namespace CpuWatch {
         ForceStop(int id,long birth,string image,bool razer){
             pid=id;born=birth;path=image;Razer=razer;
         }
-        static bool SameUser(SafeWaitHandle process){
+        internal static bool SameUser(SafeWaitHandle process){
             SafeAccessTokenHandle token;
             if(!OpenProcessToken(process,8,out token))return false; // TOKEN_QUERY
             using(token)

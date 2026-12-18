@@ -21,11 +21,14 @@ namespace CpuWatch {
         [System.Runtime.InteropServices.DllImport("advapi32.dll")]
         static extern bool CloseServiceHandle(IntPtr h);
         static bool Allowed(string name,bool restart){
+            return CanControl(name,restart?0x34u:0x24u);
+        }
+        internal static bool CanControl(string name,uint rights){
             var manager=OpenSCManager(null,null,1);
             if(manager==IntPtr.Zero)return false;
             try{
-                // Query status, stop, and (only for restart) start in the executing token.
-                var handle=OpenService(manager,name,restart?0x34u:0x24u);
+                // Access check only. Each action requests its own set of rights.
+                var handle=OpenService(manager,name,rights);
                 if(handle==IntPtr.Zero)return false;
                 CloseServiceHandle(handle);return true;
             }finally{CloseServiceHandle(manager);}
@@ -145,7 +148,7 @@ namespace CpuWatch {
                 return 0;
             }
         }
-        static bool Wait(ManagementObject svc,string state){
+        internal static bool Wait(ManagementObject svc,string state){
             for(int i=0;i<60;i++){
                 svc.Get();if((string)svc["State"]==state)return true;
                 Thread.Sleep(250);
@@ -166,13 +169,13 @@ namespace CpuWatch {
             }catch(Exception){return StopFailed;}
         }
 #endif
-        public string Execute(bool restart){
+        public string Execute(bool restart,bool allowElevation=true){
             try{
                 int result=Changed;
                 if(Matches(Resolve(Target))){
                     if(Service!=null){
 #if !STORE
-                        if(!Admin()){
+                        if(allowElevation&&!Admin()){
                             string request="--handle-service "+Target.Pid+" "+Target.Born+" "+ServicePid+" "+ServiceBorn+(restart?" 1":" 0");
                             using(var helper=Process.Start(new ProcessStartInfo(Application.ExecutablePath,request){Verb="runas",UseShellExecute=true})){
                                 helper.WaitForExit();result=helper.ExitCode;

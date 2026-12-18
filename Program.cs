@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.4.5.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.6.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -252,6 +252,8 @@ namespace CpuWatch {
             DarkMenu.Apply(modeMenu.DropDown);sampling.Fill(modeMenu.DropDown);
             menu.Opening+=(s,e)=>sampling.Fill(modeMenu.DropDown);
             menu.Items.Add(modeMenu);
+            menu.Items.Add(TaskActions.Title,null,(s,e)=>{Show();OpenTasks();});
+            menu.Items.Add(TaskActions.NewTitle,null,(s,e)=>TaskActions.Launch(form));
             menu.Items.Add(Lang.T("Балансировка","Balancing"),null,(s,e)=>OpenBalance());
             var undoHints=menu.Items.Add(Lang.T("Отменить балансировку","Undo balancing"),null,(s,e)=>planner.Undo());
             menu.Opening+=(s,e)=>undoHints.Visible=planner.Live.Any()||planner.ManualCount>0;
@@ -301,11 +303,18 @@ namespace CpuWatch {
                 Log(Lang.T("История · ","History · ")+message);lastFailure=DateTime.Now;
             }
         }
+        void OpenTasks(){
+            if(workspace.Inspector is TaskCenter)return;
+            workspace.ShowDetail(new TaskCenter(archive,dpi,()=>last,p=>{
+                workspace.ToHistory();
+                dashboard.FocusProcess(p);
+            }));
+        }
         void EnsureViews(){
             if(dashboard!=null)return;
-            dashboard=new Dashboard(archive,dpi,OpenLog,()=>Launch(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"),""),Hide,rules);
+            dashboard=new Dashboard(archive,dpi,OpenLog,OpenTasks,Hide,rules);
             dashboard.Diagnose=ShowLatestAlert;dashboard.Balance=OpenBalance;dashboard.Planner=planner;
-            compact=new CompactView(dpi,OpenLog,()=>Launch(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"),""),Hide,rules,archive);
+            compact=new CompactView(dpi,OpenLog,OpenTasks,Hide,rules,archive);
             compact.ChangeLanguage=ChangeLanguage;compact.Diagnose=ShowLatestAlert;compact.Balance=OpenBalance;compact.Planner=planner;
             workspace=new WorkspaceView(form,dashboard,dpi,()=>{
                 var view=new Center(folder,archive,item=>workspace.ToHistory(item),rules:rules);
@@ -313,6 +322,12 @@ namespace CpuWatch {
                 return view;
             },planner,()=>Switch(false),()=>{if(!detailed)Switch(true);});
             workspace.ChangeLanguage=ChangeLanguage;
+            form.KeyDown+=(s,e)=>{
+                if(e.KeyData==(Keys.Control|Keys.N)){
+                    e.SuppressKeyPress=true;
+                    TaskActions.Launch(form);
+                }
+            };
             sampling.Attach(compact.sampleMode);sampling.Attach(workspace.sampleMode);
             workspace.Rules=rules;
             workspace.OpenAnomalies=ShowLatestAlert;
@@ -380,7 +395,11 @@ namespace CpuWatch {
         }
         void UpdateVisible(){
             if(!form.Visible)return;
-            if(detailed&&!workspace.ShowHistory)return;
+            if(detailed&&!workspace.ShowHistory){
+                var tasks=workspace.Inspector as TaskCenter;
+                if(tasks!=null)tasks.UpdatePlots(last);
+                return;
+            }
             if(last!=null){
                 if(detailed)dashboard.UpdateFrame(last,recent,lastHint,lastError,warnings.Markers(last,recent));
                 else compact.UpdateFrame(last,recent,lastError,warnings.Markers(last,recent));

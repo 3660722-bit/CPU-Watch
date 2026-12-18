@@ -55,7 +55,7 @@ namespace CpuWatch {
     }
 
     // One PDH query per object. Pair raw values by instance name from the same collection.
-    sealed class GpuCounters : IDisposable {
+    sealed class PdhCounters : IDisposable {
         [DllImport("pdh.dll")] static extern uint PdhOpenQueryW(IntPtr data,IntPtr user,out IntPtr query);
         [DllImport("pdh.dll",CharSet=CharSet.Unicode)] static extern uint PdhAddEnglishCounterW(IntPtr query,string path,IntPtr user,out IntPtr counter);
         [DllImport("pdh.dll")] static extern uint PdhCollectQueryData(IntPtr query);
@@ -65,7 +65,7 @@ namespace CpuWatch {
         uint capacity;
         readonly IntPtr[] counters;
         static void Check(uint status){if(status!=0)throw new InvalidDataException("PDH "+status.ToString("X"));}
-        internal GpuCounters(string group,params string[] names){
+        internal PdhCounters(string group,params string[] names){
             if(IntPtr.Size!=8)throw new PlatformNotSupportedException();
             counters=new IntPtr[names.Length];
             try{
@@ -106,6 +106,6 @@ namespace CpuWatch {
             if(buffer!=IntPtr.Zero){Marshal.FreeHGlobal(buffer);buffer=IntPtr.Zero;}
             GC.SuppressFinalize(this);
         }
-        ~GpuCounters(){Dispose();}
+        ~PdhCounters(){Dispose();}
     }
 }

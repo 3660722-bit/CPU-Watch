@@ -100,7 +100,7 @@ namespace CpuWatch {
         public string Device;
     }
     class MonitorData : IDisposable {
-        GpuCounters engineQuery,processQuery,adapterQuery;
+        PdhCounters engineQuery,processQuery,adapterQuery;
         DateTime nativeRetry,engineRetry,processRetry,adapterRetry;
         internal bool NativeProcesses {get{return nativeRetry==DateTime.MinValue;}}
         internal bool NativeGpu {get{return engineQuery!=null;}}
@@ -113,10 +113,10 @@ namespace CpuWatch {
             }catch(Exception){nativeRetry=DateTime.UtcNow.AddMinutes(5);}
             return Sampler.Read();
         }
-        static bool Fast(ref GpuCounters query,ref DateTime retry,string group,Action<int,string,long> receive){
+        static bool Fast(ref PdhCounters query,ref DateTime retry,string group,Action<int,string,long> receive){
             if(DateTime.UtcNow<retry)return false;
             try{
-                if(query==null)query=new GpuCounters(group,group=="GPU Engine"?new[]{"Running Time"}:new[]{"Dedicated Usage","Shared Usage"});
+                if(query==null)query=new PdhCounters(group,group=="GPU Engine"?new[]{"Running Time"}:new[]{"Dedicated Usage","Shared Usage"});
                 query.Read(receive);
                 return true;
             }catch(Exception){

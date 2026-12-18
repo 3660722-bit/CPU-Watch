@@ -243,7 +243,7 @@ namespace CpuWatch {
         }
         void Fit(Form view,Panel host,int line){
             if(view==null||view.IsDisposed)return;
-            int minH=view is Center?630:view is BalanceWindow?530:view is SystemView?505:
+            int minH=view is TaskCenter?450:view is Center?630:view is BalanceWindow?530:view is SystemView?505:
                 view is FreezeWindow?495:view is HandleReview?548:view is NotificationPage?455:540;
             int minW=view is Center?1000:view is ReportWindow?914:view is HandleReview?868:866;
             host.AutoScroll=host.Height<S(minH)||host.Width-line<S(minW);

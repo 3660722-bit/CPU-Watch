@@ -126,7 +126,7 @@ namespace CpuWatch {
             events.Visible=anomalies.Visible=false;
             foreach(var b in Controls.OfType<Button>()){
                 if(b.Text==Lang.T("Скрыть в трей","Hide to tray"))b.Text=Lang.T("Закрыть","Close");
-                if(b.Text==Lang.T("← Кратко","← Compact")||b.Text==Lang.T("Журнал","Log")||b.Text==Lang.T("Диагностика","Diagnostics")||b.Text==Lang.T("Балансировка","Balancing")||b.Text==Lang.T("Диспетчер задач","Task Manager")||b.Text==Lang.T("К текущему времени","Back to live"))b.Visible=false;
+                if(b.Text==Lang.T("← Кратко","← Compact")||b.Text==Lang.T("Журнал","Log")||b.Text==Lang.T("Диагностика","Diagnostics")||b.Text==Lang.T("Балансировка","Balancing")||b.Text==TaskActions.Title||b.Text==Lang.T("К текущему времени","Back to live"))b.Visible=false;
             }
             notice=Lang.T("Архивный снимок CPU Watch","CPU Watch snapshot");
         }
@@ -306,7 +306,7 @@ namespace CpuWatch {
             };
             footer=LabelAt(18,668,598,41,Lang.T("Замер каждые 10 с   ·   История на этом ПК за 30 дней","Every 10 s   ·   30 days of local history"),9,Style.Muted);
             Btn(625,672,102,36,Lang.T("Журнал","Log"),log);
-            Btn(734,672,177,36,Lang.T("Диспетчер задач","Task Manager"),task);
+            Btn(734,672,177,36,TaskActions.Title,task);
             Btn(918,672,128,36,Lang.T("Скрыть в трей","Hide to tray"),hide);
             Add(Ui.Button(Lang.T("← Кратко","← Compact"),()=>Collapse(),true),1053,672,151,36);
             SetMode(0);Header();Flex.History(this,scale,chart,grid,title);

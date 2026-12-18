@@ -55,19 +55,22 @@ namespace CpuWatch{
             var menu=ProcessMenu.Attach(grid,i=>item,p=>chosen=p,rules);
             host.Show();Application.DoEvents();
             var cell=grid.GetCellDisplayRectangle(0,0,true);
-            Action open=()=>typeof(Control).GetMethod("OnMouseUp",BindingFlags.Instance|BindingFlags.NonPublic)
-                .Invoke(grid,new object[]{new MouseEventArgs(MouseButtons.Right,1,cell.Left+3,cell.Top+3,0)});
+            Action open=()=>{
+                foreach(string trigger in new[]{"OnMouseDown","OnMouseUp"})
+                    typeof(Control).GetMethod(trigger,BindingFlags.Instance|BindingFlags.NonPublic)
+                        .Invoke(grid,new object[]{new MouseEventArgs(MouseButtons.Right,1,cell.Left+3,cell.Top+3,0)});
+            };
             open();
-            Check(menu.Items.Count==9&&menu.Items[3].Enabled&&menu.Items[4].Enabled,"right-click enables live path and folder");
+            Check(menu.Items.OfType<ToolStripMenuItem>().Any(m=>m.Text==Lang.T("Свойства файла","File properties")&&m.Enabled)&&menu.Items[3].Enabled&&menu.Items[4].Enabled,"right-click enables live path and folder");
             var old=item;item=new Instance{Name="Beta",Pid=self.Id};
-            var options=(ToolStripMenuItem)menu.Items[8];
+            var options=(ToolStripMenuItem)menu.Items[menu.Items.Count-1];
             Check(((ToolStripMenuItem)options.DropDownItems[1]).Checked,"default alert threshold");
             options.DropDownItems[2].PerformClick();
             Check(new AlertRules(dir).ProcessFactor("alpha.EXE")==2&&rules.ProcessFactor("Beta")==1,"alert rule keeps original row and survives restart");
-            menu.Items[6].PerformClick();menu.Close();
+            menu.Items.OfType<ToolStripMenuItem>().Single(m=>m.Text==Lang.T("Открыть график","View graph")).PerformClick();menu.Close();
             Check(chosen==old,"graph target survives row refresh");
             open();
-            Check(!menu.Items[3].Enabled&&!menu.Items[4].Enabled&&menu.Items[1].Enabled&&menu.Items[7].Enabled,"history retains name and review without path");
+            Check(!menu.Items[3].Enabled&&!menu.Items[4].Enabled&&menu.Items[1].Enabled&&menu.Items.OfType<ToolStripMenuItem>().Any(m=>m.Text==Lang.T("Проверить с ИИ…","Review with AI…")&&m.Enabled),"history retains name and review without path");
             menu.Close();
             using(var tray=new ContextMenuStrip()){
                 rules.AddToTray(tray);

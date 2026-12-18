@@ -4,7 +4,7 @@
 
 Click a spike from yesterday to see which processes were running, how much CPU, GPU and RAM they used, and what Windows logged around that time. CPU Watch keeps up to **30 days of history on your PC**, including processes that have already exited.
 
-[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.5/CPU-Watch-2.4.5-x64.zip) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.6/CPU-Watch-2.4.6-x64.zip) · [Microsoft Store](https://apps.microsoft.com/detail/9N5JK1HR2C4L) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 ## Two busy cores. Six waiting. Can Windows spread the work?
 
@@ -46,6 +46,16 @@ These are individual observations from development. A warning gives you a proces
 **Anomalies** shows repeating crashes, service failures, hangs and resource growth over the last 24 hours by default. You can switch to 7 or 30 days. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
+
+## Tasks in 2.4.6
+
+Open **Tasks** at the bottom of either view or in the tray menu. **Ctrl+N** opens an EXE picker. The Windows Task Manager shortcut is at the top right of Tasks.
+
+- **Performance** shows five minutes of CPU, GPU, RAM and VRAM. Combined physical disk read and write rates appear after two samples on this page and are cleared when you leave.
+- **Startup apps** lists Run entries and startup folders. A dash means the state is unknown. Double-click for file properties. Use Windows Settings to enable or disable entries.
+- **Services** supports search by name, description or PID. Double-click to view the host process graph, which may cover several services. Right-click to start, stop or restart eligible third-party services with confirmation and existing permissions.
+
+In a process table, expand a group and right-click an individual process. Available actions depend on the window, permissions and exact running instance. Priority changes apply to this run only. Restart launches without arguments. Force quitting can lose unsaved work.
 
 ## CPU Watch 2.4.5
 

@@ -230,12 +230,13 @@ namespace CpuWatch {
             };
             var menu=CreateMenu(grid);
             // Snapshot the target before opening, since a refresh can reorder virtual rows.
-            Action<int,Point> show=(index,location)=>{
-                Instance row=index<0?null:lookup(index);
+            Instance right=null;
+            Action<Instance,Point> show=(row,location)=>{
                 if(row==null||row is ProcessGroup)return;
                 while(menu.Items.Count>0)menu.Items[0].Dispose();
                 string path=ImagePath(row);
                 AddIdentity(menu,row.Name,row.Pid,path,Clipboard.SetText);
+                TaskActions.Add(menu,grid,row,path,readOnly!=null&&readOnly());
                 menu.Items.Add(new ToolStripSeparator());
                 AddCommand(menu,Lang.T("Открыть график","View graph"),()=>graph(row));
                 if((readOnly==null||!readOnly())&&archive!=null&&row.Born>0)AddCommand(menu,Lang.T("Handles и управление…","Handles and controls…"),()=>controls(row));
@@ -246,10 +247,16 @@ namespace CpuWatch {
                 if(readOnly==null||!readOnly())AddRules(menu,rules,AlertRules.Key(row.Name));
                 menu.Show(grid,location);
             };
+            grid.MouseDown+=(s,e)=>{
+                if(e.Button!=MouseButtons.Right)return;
+                var hit=grid.HitTest(e.X,e.Y);
+                right=hit.Type==DataGridViewHitTestType.Cell?lookup(hit.RowIndex):null;
+            };
             grid.MouseUp+=(s,e)=>{
                 if(e.Button!=MouseButtons.Right)return;
                 var hit=grid.HitTest(e.X,e.Y);
-                if(hit.Type==DataGridViewHitTestType.Cell)show(hit.RowIndex,e.Location);
+                var target=right;right=null;
+                if(hit.Type==DataGridViewHitTestType.Cell)show(target,e.Location);
             };
             grid.KeyDown+=(s,e)=>{
                 if(e.KeyCode!=Keys.Apps&&e.KeyData!=(Keys.Shift|Keys.F10))return;
@@ -257,7 +264,7 @@ namespace CpuWatch {
                 if(cell==null)return;
                 e.SuppressKeyPress=true;
                 var rect=grid.GetCellDisplayRectangle(cell.ColumnIndex,cell.RowIndex,true);
-                show(cell.RowIndex,new Point(rect.Left,rect.Bottom));
+                show(lookup(cell.RowIndex),new Point(rect.Left,rect.Bottom));
             };
             return menu;
         }

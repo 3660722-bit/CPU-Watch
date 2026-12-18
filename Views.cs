@@ -397,7 +397,7 @@ namespace CpuWatch {
             list.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&list.CurrentCell!=null){e.Handled=true;Open(list.CurrentCell.RowIndex);}};
             stamp=Place(Ui.Label(Lang.T("Собираю замер…","Collecting a sample…"),9,Style.Muted),17,354,596,31,bl|br);
             Place(Ui.Button(Lang.T("Журнал","Log"),log),17,393,94,36,bl);
-            Place(Ui.Button(Lang.T("Диспетчер задач","Task Manager"),task),120,393,159,36,bl);
+            Place(Ui.Button(TaskActions.Title,task),120,393,159,36,bl);
             Place(Ui.Button(Lang.T("В трей","To tray"),hide),362,393,91,36,br);
             Place(Ui.Button(Lang.T("Подробнее  →","Details  →"),()=>Expand(null),true),462,393,151,36,br);
         }

@@ -27,6 +27,7 @@ namespace CpuWatch {
     }
     sealed class Timeline:Control {
         public long From,To,Selected;
+        internal bool CompactAxes;
         public int Metric;
         public Action<long> Pick,Zoom;
         public Action<long,int> WheelZoom;
@@ -39,7 +40,7 @@ namespace CpuWatch {
         long minimum,maximum;
         int hover=-1;
         float scale;
-        int LeftPad{get{return (int)(86*scale);}}
+        int LeftPad{get{return (int)((CompactAxes?109:86)*scale);}}
         int Span{get{return Math.Max(1,Width-LeftPad-(int)(16*scale));}}
         int X(long t){return LeftPad+(int)((t-From)*(double)Span/Math.Max(1,To-From));}
         public Timeline(float dpi){
@@ -62,6 +63,7 @@ namespace CpuWatch {
             // With a large baseline even a steady leak looks flat on an axis starting at zero.
             if((Metric==9||Metric==7||Metric==2||Metric==3||Metric==4||Metric==8)&&maximum>0&&minimum>maximum/2){
                 long padding=Math.Max(2,(maximum-minimum)/8);
+                if(CompactAxes&&(Metric==2||Metric==3))padding=Math.Max(padding,Math.Min(minimum,Math.Max(2048,maximum/100)));
                 minimum=Math.Max(0,minimum-padding);maximum+=padding;
             }else{
                 minimum=0;
@@ -94,6 +96,8 @@ namespace CpuWatch {
             }
         }
         string Axis(long value){
+            if(CompactAxes&&minimum>0&&(Metric==2||Metric==3)&&maximum-minimum<1048576)
+                return (value/1024.0).ToString("0.#")+" MB";
             if(minimum>0&&Metric!=7&&Metric!=9&&(maximum-minimum)<4096)return value.ToString()+" KB";
             if(minimum>0&&Metric!=7&&Metric!=9&&(maximum-minimum)<65536)return (value/1024.0).ToString("0.0")+" MB";
             return Style.Format(value,Metric);
@@ -105,14 +109,16 @@ namespace CpuWatch {
             using(var fill=new SolidBrush(Color.FromArgb(43,ink)))
             using(var trace=new Pen(ink,Math.Max(1.4f,1.4f*scale)))
             using(var dots=new SolidBrush(ink)){
-                for(int j=0;j<=4;j++){
-                    int y=bottom-hh*j/4;
+                int divisions=CompactAxes&&hh<100*scale?2:4;
+                for(int j=0;j<=divisions;j++){
+                    int y=bottom-hh*j/divisions;
                     g.DrawLine(pen,LeftPad,y,LeftPad+Span,y);
-                    TextRenderer.DrawText(g,Axis(minimum+(maximum-minimum)*j/4),Font,new Rectangle(0,y-Font.Height,LeftPad-6,2*Font.Height),Style.Muted,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+                    TextRenderer.DrawText(g,Axis(minimum+(maximum-minimum)*j/divisions),Font,new Rectangle(0,y-Font.Height,LeftPad-6,2*Font.Height),Style.Muted,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
                 }
-                for(int j=0;j<=6;j++){
-                    int x=LeftPad+Span*j/6;
-                    string s=Frame.Local(From+(To-From)*j/6).ToString(To-From>86400?"dd MMM":"HH:mm");
+                int ticks=CompactAxes?(Span<420*scale?3:4):6;
+                for(int j=0;j<=ticks;j++){
+                    int x=LeftPad+Span*j/ticks;
+                    string s=Frame.Local(From+(To-From)*j/ticks).ToString(CompactAxes?"HH:mm:ss":To-From>86400?"dd MMM":"HH:mm");
                     int label=TextRenderer.MeasureText(s,Font).Width;
                     TextRenderer.DrawText(g,s,Font,new Point(Math.Min(Width-label-4,x-label/2),bottom+3),Style.Muted);
                 }
