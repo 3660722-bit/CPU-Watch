@@ -212,6 +212,28 @@ namespace CpuWatch{
             }else Console.WriteLine("Disk counters not available");
         }
     }
+    static void IoChecks(){
+        var a=new IoSample{Stamp=0,Processes=new Dictionary<int,DiskWrites>(),Disks=new Dictionary<string,long[]>()};
+        var b=new IoSample{Stamp=2*System.Diagnostics.Stopwatch.Frequency,Processes=new Dictionary<int,DiskWrites>(),Disks=new Dictionary<string,long[]>()};
+        a.Disks.Add("0 C:",new long[]{10,22});b.Disks.Add("0 C:",new long[]{20,42});
+        Check(b.Device(a,false,null,0)==5&&b.Device(a,false,"0 C:",1)==10,"disk byte rate and selection");
+        b.Disks.Add("1 D:",new long[]{1000,2000});
+        Check(b.Device(a,false,null,1)<0&&b.Device(a,false,"0 C:",1)==10,"hot plug resets only affected device series");
+        Check(IoSample.Rate(0,8,2)<0&&IoSample.Rate(18,0,29)<0&&IoSample.Rate(18,0,0)<0,"counter reset and suspend gaps");
+        a.Processes[6]=new DiskWrites{Born=42,ReadBytes=10,Bytes=30,Reads=2,Operations=1};
+        b.Processes[6]=new DiskWrites{Born=42,ReadBytes=50,Bytes=130,Reads=5,Operations=2};
+        var row=new Entry{Pid=6,Born=43};var v=Enumerable.Repeat(-1L,10).ToArray();
+        b.Fill(a,row,v);Check(v[3]==-1&&v[4]==-1,"disk PID reuse rejected");
+        row.Born=42;b.Fill(a,row,v);Check(v[3]==20&&v[4]==50&&v[5]==2,"per-process read write and IOPS");
+        using(var stream=new System.IO.MemoryStream()){
+            var w=new System.IO.BinaryWriter(stream);
+            w.Write(false);w.Write(0);w.Write(43L);w.Write(2000L);w.Write(1);w.Write(6);w.Write(80L);w.Write(140L);
+            stream.Position=0;
+            var batch=NetworkMeasure.ReadBatch(new System.IO.BinaryReader(stream));long[] rates;
+            Check(batch.Lookup(row,out rates)&&rates[0]==40&&rates[1]==70,"PID traffic rates");
+            row.Born=44;Check(!batch.Lookup(row,out rates),"traffic never assigned across PID reuse");
+        }
+    }
     static void CoreUsageChecks(){
         var start=new Dictionary<int,CoreSample.Owner>{
             {4,new CoreSample.Owner{Pid=20,Born=1,Name="browser"}},
@@ -310,6 +332,7 @@ namespace CpuWatch{
     }
     public static int Main(){
         try{
+        IoChecks();
         CoreUsageChecks();
         SamplingChecks();
         Check(TaskItem.Image(@"""C:\Test Path\app.exe"" --private argument")==@"C:\Test Path\app.exe"&&

@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.4.6.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.7.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -26,6 +26,7 @@ namespace CpuWatch {
             if(args.Length>0&&args[0]=="--handle-service"){Environment.ExitCode=ProcessControl.ServiceRequest(args);return;}
             if(args.Length==2&&args[0]=="--temperature"){ThermalButton.Collect(args[1]);return;}
             if(args.Length==2&&args[0]=="--events"){Lifecycle.Collect(args[1]);return;}
+            if(args.Length==2&&args[0]=="--live-traffic"){NetworkMeasure.CollectLive(args[1]);return;}
             if(args.Length==2&&args[0]=="--traffic"){NetworkMeasure.Collect(args[1]);return;}
 #endif
             SetProcessDPIAware();

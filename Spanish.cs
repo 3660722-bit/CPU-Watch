@@ -4,6 +4,18 @@ namespace CpuWatch {
     // English lookup keys include the spacing used by inline labels and reports.
     internal static class Spanish {
         internal static readonly Dictionary<string,string> Text=new Dictionary<string,string>{
+            {"Disk & network","Disco y red"},
+            {"Disk","Disco"},
+            {"Network adapter","Adaptador de red"},
+            {"All disks","Todos los discos"},
+            {"All adapters","Todos los adaptadores"},
+            {"PID traffic · 60 s","Tráfico PID · 60 s"},
+            {"Disk reads and writes per second","Lecturas y escrituras de disco por segundo"},
+            {"Disk data unavailable","Sin datos de disco"},
+            {"60 s average","Media de 60 s"},
+            {"Average","Media"},
+            {"Capture stopped","Medición detenida"},
+            {"Device selectors affect charts only. The table covers all devices. Double-click for process history.","La tabla incluye todos los dispositivos. Los filtros solo afectan a los gráficos. Doble clic para ver el historial."},
             {"Actions ▾","Acciones ▾"},
             {"Start…","Iniciar…"},
             {"Start service?","¿Iniciar el servicio?"},

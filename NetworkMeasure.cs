@@ -23,7 +23,7 @@ namespace CpuWatch {
         [DllImport("advapi32.dll")]static extern uint ProcessTrace(ulong[] handles,uint count,IntPtr begin,IntPtr end);
         [DllImport("advapi32.dll")]static extern uint CloseTrace(ulong handle);
         static IntPtr Buffer(int n){var p=Marshal.AllocHGlobal(n);Marshal.Copy(new byte[n],0,p,n);return p;}
-        internal static int Record(string name,Guid provider,Handler callback,int milliseconds,Action<long> begin=null){
+        internal static int Record(string name,Guid provider,Handler callback,int milliseconds,Action<long> begin=null,Action tick=null){
             var props=Buffer(1024);var log=Buffer(448);var label=Marshal.StringToHGlobalUni(name);
             bool switches=provider==Guid.Empty;
             ulong controller=0,consumer=ulong.MaxValue;bool started=false;
@@ -48,7 +48,11 @@ namespace CpuWatch {
                 }
                 if(begin!=null)begin(Stopwatch.GetTimestamp());
                 processing=Task.Run(()=>ProcessTrace(new ulong[]{consumer},1,IntPtr.Zero,IntPtr.Zero));
-                bool early=processing.Wait(milliseconds);
+                var timer=Stopwatch.StartNew();
+                if(tick!=null){
+                    while(timer.ElapsedMilliseconds+2000<milliseconds&&!processing.Wait(2000))tick();
+                }
+                bool early=processing.Wait(Math.Max(0,milliseconds-(int)timer.ElapsedMilliseconds));
                 code=ControlTraceW(controller,null,props,1);started=code!=0;
                 if(started)return -(int)code;
                 if(!processing.Wait(5000))return -1460;
@@ -85,6 +89,77 @@ namespace CpuWatch {
                 totals[pid]=pair=new long[2];
             }
             pair[direction]+=length;
+        }
+        // An explicitly requested, short-lived stream. No endpoints or payloads cross the pipe.
+        internal sealed class Batch {
+            internal long Since;
+            internal bool Done;
+            internal int Lost,Seconds;
+            internal Dictionary<int,long[]> Rates=new Dictionary<int,long[]>();
+            internal bool Lookup(Instance p,out long[] values){
+                values=null;
+                if(p.Born<=0||p.Born>Since)return false;
+                if(!Rates.TryGetValue(p.Pid,out values))values=NoTraffic;
+                return true;
+            }
+            static readonly long[] NoTraffic={0,0};
+        }
+        internal static void CollectLive(string token){
+            Guid id;if(!Guid.TryParseExact(token,"N",out id))return;
+            try{
+                using(var pipe=new NamedPipeClientStream(".","CpuWatch.Live."+token,PipeDirection.Out,PipeOptions.None,TokenImpersonationLevel.Identification)){
+                    pipe.Connect(4000);
+                    using(var writer=new BinaryWriter(pipe)){
+                        var net=new NetworkMeasure();
+                        var timer=new Stopwatch();
+                        long began=0;
+                        Action<bool,int> send=(done,lost)=>{
+                            lock(net.totals){
+                                writer.Write(done);writer.Write(lost);writer.Write(began);writer.Write(timer.ElapsedMilliseconds);
+                                writer.Write(net.totals.Count);
+                                foreach(var kv in net.totals){writer.Write(kv.Key);writer.Write(kv.Value[0]);writer.Write(kv.Value[1]);}
+                            }
+                            writer.Flush();
+                        };
+                        int result=TraceSession.Record("CPUWatch-"+token,Provider,r=>{lock(net.totals)net.Count(r);},60000,
+                            t=>{began=DateTime.UtcNow.ToFileTimeUtc();timer.Start();},()=>send(false,0));
+                        send(true,result);
+                    }
+                }
+            }catch(IOException){}catch(TimeoutException){}catch(Exception){}
+        }
+        internal static Batch ReadBatch(BinaryReader input){
+            bool done=input.ReadBoolean();int lost=input.ReadInt32();
+            if(lost<0)throw new IOException(Lang.T("Ошибка ETW ","ETW error ")+lost);
+            long began=input.ReadInt64(),elapsed=input.ReadInt64();int count=input.ReadInt32();
+            if(elapsed<1||elapsed>90000||began<=0||count<0||count>32768)throw new InvalidDataException();
+            var batch=new Batch{Done=done,Lost=lost,Since=began,Seconds=(int)Math.Min(60,elapsed/1000)};
+            for(int i=0;i<count;i++){
+                int pid=input.ReadInt32();long rx=input.ReadInt64(),tx=input.ReadInt64();
+                if(pid<=0||rx<0||tx<0)throw new InvalidDataException();
+                batch.Rates.Add(pid,new[]{(long)Math.Round(rx*1000.0/elapsed),(long)Math.Round(tx*1000.0/elapsed)});
+            }
+            return batch;
+        }
+        internal static async Task Live(CancellationToken stop,Action<Batch> update){
+            string token=Guid.NewGuid().ToString("N");
+            using(var pipe=new NamedPipeServerStream("CpuWatch.Live."+token,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous))
+            using(var helper=await Task.Run(()=>Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--live-traffic "+token){Verb="runas",UseShellExecute=true,WorkingDirectory=Environment.SystemDirectory})))
+            using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+                timeout.CancelAfter(80000);
+                using(timeout.Token.Register(()=>pipe.Dispose())){
+                    var connected=pipe.WaitForConnectionAsync();
+                    if(await Task.WhenAny(connected,Task.Delay(10000,timeout.Token))!=connected)throw new TimeoutException();
+                    await connected;
+                    using(var input=new BinaryReader(pipe)){
+                        while(true){
+                            var batch=await Task.Run(()=>ReadBatch(input),timeout.Token);
+                            timeout.Token.ThrowIfCancellationRequested();
+                            update(batch);if(batch.Done)return;
+                        }
+                    }
+                }
+            }
         }
         public static void Collect(string token){
             Guid g;if(!Guid.TryParseExact(token,"N",out g))return;

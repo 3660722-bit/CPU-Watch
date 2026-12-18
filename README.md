@@ -4,7 +4,7 @@
 
 Click a spike from yesterday to see which processes were running, how much CPU, GPU and RAM they used, and what Windows logged around that time. CPU Watch keeps up to **30 days of history on your PC**, including processes that have already exited.
 
-[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.6/CPU-Watch-2.4.6-x64.zip) · [Microsoft Store](https://apps.microsoft.com/detail/9N5JK1HR2C4L) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.7/CPU-Watch-2.4.7-x64.zip) · [Microsoft Store](https://apps.microsoft.com/detail/9N5JK1HR2C4L) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 ## Two busy cores. Six waiting. Can Windows spread the work?
 
@@ -46,6 +46,14 @@ These are individual observations from development. A warning gives you a proces
 **Anomalies** shows repeating crashes, service failures, hangs and resource growth over the last 24 hours by default. You can switch to 7 or 30 days. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
+
+## Disk & network in 2.4.7
+
+Open **Tasks → Disk & network**. Each chart holds up to five minutes of samples while the page is visible. Pick a physical disk or an active network adapter above its chart. Summing adapters can count traffic twice when a VPN or virtual switch is active.
+
+The process table covers all devices. It starts with the largest combined disk read and write rates. Click a column heading to sort by CPU, disk Read or Write, IOPS (reads plus writes per second), RAM or Handles. Search by name or PID. Double-click a row for its history. Historical Read and Write include general I/O and can differ from the live disk counters.
+
+The portable build offers **PID traffic · 60 s**. With Windows permission, RX and TX show average TCP and UDP bytes per second since capture began, including local connections. The final average stays on this page. A dash means no reliable sample, including processes created after capture started. Leaving the page or hiding the window clears the readings and stops the capture. This feature does not save a report.
 
 ## Tasks in 2.4.6
 

@@ -1,10 +1,10 @@
 # CPU Watch · Privacy / Конфиденциальность
 
-Loginov LLC · CPU Watch 2.4.6 · 2026-12-17
+Loginov LLC · CPU Watch 2.4.7 · 2026-12-17
 
 ## English
 
-Tasks reads startup entries, service details and physical disk performance counters locally. Disk samples are cleared when you leave the Performance page.
+Tasks reads startup entries, service details and physical disk performance counters locally. Disk and network charts use local device names and counters. The optional live traffic table in the portable app reads TCP and UDP transfer sizes and process IDs for up to 60 seconds with Windows permission. It stores no addresses, packet contents or report. Samples on the Disk & network page are cleared when you leave it or hide the window.
 
 When RazerAppEngine has sustained high background CPU and Write activity, CPU Watch can read up to 256 KiB each from the ends of two recent local Synapse lighting-engine logs once a minute to detect repeated BlackWidow V4 Pro wrist rest connection changes. Only the diagnostic conclusion and load are logged. Raw Synapse entries and device IDs are neither saved nor sent. Turning off CPU or disk write alerts or muting RazerAppEngine disables this check.
 
@@ -24,7 +24,7 @@ Questions or deletion help: [CPU Watch support](https://github.com/3660722-bit/C
 
 ## Русский
 
-Раздел «Задачи» читает записи автозагрузки, сведения о службах и счётчики физических дисков на этом ПК. Замеры дисков очищаются при выходе со страницы «Производительность».
+Раздел «Задачи» читает записи автозагрузки, сведения о службах и счётчики физических дисков на этом ПК. Графики дисков и сети используют локальные имена и счётчики устройств. В переносной версии по запросу и с разрешения Windows таблица трафика получает размеры передач TCP и UDP и PID в течение 60 секунд. Адреса, содержимое пакетов и отчёт из этой таблицы не сохраняются. Замеры на странице «Диск и сеть» очищаются при смене страницы или скрытии окна.
 
 При длительной высокой фоновой нагрузке CPU и Write от RazerAppEngine программа может раз в минуту прочитать до 256 КиБ с конца каждого из двух свежих локальных журналов lighting-engine в Synapse. Проверка выявляет частые изменения состояния подставки BlackWidow V4 Pro. В журнал CPU Watch попадают только вывод и нагрузка. Исходные записи Synapse и идентификаторы устройств не сохраняются и не отправляются. Для отключения проверки выключите предупреждения CPU либо записи на диск или заглушите RazerAppEngine.
 

@@ -142,6 +142,30 @@ namespace CpuWatch {
                     Wait(()=>Get<Timeline[]>(tasks,"plots")[0].To-Get<Timeline[]>(tasks,"plots")[0].From==300,"five minute performance range");
                     Check(Get<Timeline[]>(tasks,"plots").Length==6,"six performance charts");
                     Snap(tasks,"tasks");
+                    var prevFrame=Get<Frame>(app,"last");
+                    typeof(Watch).GetField("last",Private).SetValue(app,f);
+                    tasks.SelectPage(3);
+                    var io=Get<IoView>(tasks,"io");var ioGrid=Get<DataGridView>(io,"grid");
+                    Wait(()=>ioGrid.RowCount==f.Rows.Count,"I/O page live process count");
+                    AutoColumns(ioGrid,"disk and network");
+                    var netButton=Get<Button>(io,"capture");
+#if STORE
+                    Check(!netButton.Visible,"no elevated traffic control in Store");
+#else
+                    Check(netButton.Visible&&Get<Label>(io,"info").Right<netButton.Left,"traffic action accessible on first visit");
+#endif
+                    Check(!Get<Button[]>(tasks,"tabs")[3].Text.Contains("&&"),"unescaped network tab");
+                    var ioFilter=Get<TextBox>(io,"filter");
+                    ioFilter.Text="SampleStudio";Check(ioGrid.RowCount==2,"I/O name filter");
+                    ioFilter.Text="";Check(ioGrid.RowCount==f.Rows.Count,"I/O clear filter");
+                    Check(Get<ComboBox[]>(io,"outputs").All(b=>b.Items.Count>=1),"device selectors ready");
+                    Pump(1100);tasks.UpdatePlots(f);
+                    Wait(()=>Get<System.Collections.Generic.List<IoSample>>(io,"samples").Count>=2,"I/O second sample");
+                    Snap(tasks,"io");
+                    tasks.SelectPage(0);Check(ioGrid.RowCount==0&&!io.Visible&&Get<System.Collections.Generic.List<IoSample>>(io,"samples").Count==0,"leaving I/O stops and clears samples");
+                    tasks.SelectPage(3);tasks.SelectPage(0);Pump(200);
+                    Check(ioGrid.RowCount==0,"late I/O result ignored");
+                    typeof(Watch).GetField("last",Private).SetValue(app,prevFrame);
                     tasks.SelectPage(1);
                     Wait(()=>Get<Button>(tasks,"refresh").Enabled,"startup query complete");
                     var taskGrid=Get<DataGridView>(tasks,"grid");

@@ -7,7 +7,7 @@ namespace CpuWatch {
     // The regular IO write counter also includes network and device traffic.
     // Read the x64 PROCESS_DISK_COUNTERS extension only on a recognized layout.
     struct DiskWrites {
-        public long Born,Bytes,Operations;
+        public long Born,Bytes,Operations,ReadBytes,Reads;
 
         [DllImport("ntdll.dll")]
         static extern int NtQuerySystemInformation(int info,IntPtr buffer,int size,out int used);
@@ -45,7 +45,8 @@ namespace CpuWatch {
                     int nameBytes=(ushort)Marshal.ReadInt16(p,56);
                     if(nameBytes>0&&image>=ext+counters&&image<=len-nameBytes){
                         long bytes=Marshal.ReadInt64(p,ext+8),ops=Marshal.ReadInt64(p,ext+24);
-                        if(bytes>=0&&ops>=0)result[(int)pid]=new DiskWrites{Born=born,Bytes=bytes,Operations=ops};
+                        if(bytes>=0&&ops>=0)result[(int)pid]=new DiskWrites{Born=born,Bytes=bytes,Operations=ops,
+                            ReadBytes=Marshal.ReadInt64(p,ext),Reads=Marshal.ReadInt64(p,ext+16)};
                     }
                 }
                 if(next==0)return result;

@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace CpuWatch {
-    // Read physical disks only while the performance page is on screen.
+    // Read physical disks only while Performance or Disk & network is visible.
     // The per-process I/O fields in the archive can also include network activity.
     sealed class DiskSample {
-        readonly Dictionary<string,long[]> disks=new Dictionary<string,long[]>();
+        internal readonly Dictionary<string,long[]> disks=new Dictionary<string,long[]>();
         readonly long stamp=Stopwatch.GetTimestamp();
         public static DiskSample Read(){
             try{
@@ -42,7 +42,8 @@ namespace CpuWatch {
     sealed class TaskCenter:Form {
         readonly Archive archive;
         readonly float scale;
-        readonly Button[] tabs=new Button[3];
+        readonly Button[] tabs=new Button[4];
+        readonly IoView io;
         readonly Panel charts=new MonitorPanel(),lists=new MonitorPanel();
         readonly Label summary,footer;
         readonly Button refresh,manage,back,newTask,windows,serviceProcess,actions;
@@ -66,8 +67,8 @@ namespace CpuWatch {
             AutoScaleMode=AutoScaleMode.None;BackColor=Style.Bg;ForeColor=Style.Ink;
             Font=new Font("Consolas",9.5f);Text="CPU Watch · "+TaskActions.Title;
             ClientSize=new Size(S(1100),S(630));
-            string[] names={Lang.T("Производительность","Performance"),Lang.T("Автозагрузка","Startup apps"),Lang.T("Службы","Services")};
-            for(int i=0;i<3;i++){
+            string[] names={Lang.T("Производительность","Performance"),Lang.T("Автозагрузка","Startup apps"),Lang.T("Службы","Services"),Lang.T("Диск и сеть","Disk & network")};
+            for(int i=0;i<tabs.Length;i++){
                 int n=i;
                 tabs[i]=Ui.Button(names[i],()=>SelectPage(n));tabs[i].Name="taskTab"+i;
                 Controls.Add(tabs[i]);
@@ -77,6 +78,8 @@ namespace CpuWatch {
             back=Ui.Button(Lang.T("← Назад","← Back"),Close);
             summary=Ui.Label("",10,Style.Ink,true);
             footer=Ui.Label("",9,Style.Muted);
+            io=new IoView(dpi,focusProcess){Visible=false};
+            Controls.Add(io);
             Controls.AddRange(new Control[]{windows,newTask,back,summary,footer,charts,lists});
             for(int i=0;i<6;i++){
                 int metric=metrics[i];
@@ -114,7 +117,7 @@ namespace CpuWatch {
                    ProcessMenu.ShowProperties(Handle,item.FileName))return;
                 footer.Text=Lang.T("Не удалось проверить путь к файлу.","Could not verify the file path.");};
             Resize+=(s,e)=>Arrange();
-            VisibleChanged+=(s,e)=>{previous=null;if(!Visible)request++;else if(page<0)SelectPage(0);else if(page==0)StartPlots();else Reload();};
+            VisibleChanged+=(s,e)=>{previous=null;if(!Visible){request++;io.Reset();}else if(page<0)SelectPage(0);else if(page==0)StartPlots();else if(page==3)UpdatePlots(latest());else Reload();};
         }
         void Open(string path){
             try{using(Process.Start(new ProcessStartInfo(path){UseShellExecute=true})){}}
@@ -123,14 +126,17 @@ namespace CpuWatch {
         void Arrange(){
             int w=ClientSize.Width,h=ClientSize.Height,pad=S(16),gap=S(8);
             int x=pad;
-            for(int i=0;i<3;i++){
-                int width=S(i==0?194:i==1?156:115);
+            for(int i=0;i<tabs.Length;i++){
+                int width=S(i==0?168:i==1?145:i==2?95:135);
                 tabs[i].SetBounds(x,S(10),width,S(34));x+=width+gap;
             }
-            newTask.SetBounds(w-pad-S(158),S(10),S(158),S(34));
-            windows.SetBounds(newTask.Left-gap-S(168),S(10),S(168),S(34));
+            int available=w-pad-x-gap;
+            int taskWidth=Math.Min(S(158),available*46/100);
+            newTask.SetBounds(w-pad-taskWidth,S(10),taskWidth,S(34));
+            windows.SetBounds(Math.Max(x,newTask.Left-gap-S(168)),S(10),Math.Min(S(168),available-taskWidth),S(34));
             summary.SetBounds(pad,S(50),w-2*pad,S(26));
             lists.SetBounds(pad,S(83),w-2*pad,Math.Max(1,h-S(140)));charts.Bounds=lists.Bounds;
+            io.SetBounds(pad,S(52),w-2*pad,Math.Max(1,h-S(109)));
             back.SetBounds(pad,h-S(44),S(123),S(32));
             footer.SetBounds(back.Right+gap,back.Top,w-back.Right-pad-gap,S(32));
             int cw=(charts.Width-gap)/2,ch=(charts.Height-gap*2)/3;
@@ -149,14 +155,19 @@ namespace CpuWatch {
         internal void SelectPage(int n){
             if(page==n)return;
             request++;page=n;previous=null;
-            for(int i=0;i<3;i++){
+            for(int i=0;i<tabs.Length;i++){
                 tabs[i].ForeColor=i==n?Style.Mint:Style.Ink;
                 tabs[i].FlatAppearance.BorderColor=i==n?Style.Mint:Ui.ButtonEdge;
             }
-            charts.Visible=n==0;lists.Visible=n!=0;
+            charts.Visible=n==0;lists.Visible=n==1||n==2;summary.Visible=n!=3;io.Visible=n==3;
+            if(n!=3)io.Reset();
             actions.Visible=serviceProcess.Visible=n==2;
             Arrange();
             if(n==0){StartPlots();return;}
+            if(n==3){
+                footer.Text=Lang.T("Выбор устройства меняет графики. Таблица по всем устройствам. Двойной щелчок — история процесса.","Device selectors affect charts only. The table covers all devices. Double-click for process history.");
+                UpdatePlots(latest());return;
+            }
             items.Clear();search.Clear();grid.Columns.Clear();
             string[] columns=n==1?new[]{Lang.T("Имя","Name"),Lang.T("Источник","Source"),Lang.T("Статус","Status"),Lang.T("Файл","File")}:
                 new[]{Lang.T("Служба","Service"),"PID",Lang.T("Статус","Status"),Lang.T("Запуск","Start mode"),Lang.T("Описание","Description")};
@@ -192,8 +203,9 @@ namespace CpuWatch {
             s.RemoveAll(d=>d.Time<t-300);
         }
         internal async void UpdatePlots(Frame frame){
-            if(!Visible||page!=0||IsDisposed||WindowState==FormWindowState.Minimized||
+            if(!Visible||(page!=0&&page!=3)||IsDisposed||WindowState==FormWindowState.Minimized||
                 (TopLevelControl is Form&&((Form)TopLevelControl).WindowState==FormWindowState.Minimized))return;
+            if(page==3){io.UpdateSample(frame);return;}
             long now=Frame.Unix(DateTime.UtcNow);
             end=now;
             if(frame!=null&&frame.T>=now-300){
