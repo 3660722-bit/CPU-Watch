@@ -85,7 +85,7 @@ namespace CpuWatch {
         public static string Key(Signal s){
             if(s==null||s.Subject==Lang.T("Неизвестно","Unknown"))return null;
             if(s.Type==Lang.T("Службы","Services"))return Key(s.Subject,true);
-            if(s.Crash||s.Type==Lang.T("Запуски","Starts")||s.Type==Lang.T("Нагрузка","Load")||
+            if(s.Review!=null||s.Crash||s.Type==Lang.T("Запуски","Starts")||s.Type==Lang.T("Нагрузка","Load")||
                s.Type==Lang.T("Рост ресурсов","Resource growth")||s.Type==Lang.T("Зависания","Hangs"))return Key(s.Subject);
             return null;
         }

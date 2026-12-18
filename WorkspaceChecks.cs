@@ -42,11 +42,20 @@ namespace CpuWatch {
             return new Signal{Type=Lang.T("Падения","Crashes"),Subject="SampleStudio.exe",Time=time,Record=record,
                 Source="Application Error",Id=1000,Note="Sample.dll",Pid=701};
         }
-        static Evidence Events(long now){
+        static Evidence Events(long now,Archive db){
             var data=new Evidence{From=now-86399,To=now};
             for(int n=0;n<8;n++)data.All.Add(new Signal{Type=Lang.T("Службы","Services"),Subject="Demo Service",Time=now-10*n,Source="System",Id=7034,Note="Service"});
             for(int n=1;n<=4;n++)data.All.Add(Crash(now-60+n*10,n));
             data.All.Add(new Signal{Id=1002,Time=now-10,Subject="Demo.exe",Source="Application Hang",Type=Lang.T("Зависания","Hangs"),Note="Test hang"});
+            var scan=new ActivityReview(data.From,data.To,CancellationToken.None);
+            var old=new Entry{Name="SampleWorker",Pid=45441,Born=Frame.Epoch.AddSeconds(now-2600).ToFileTimeUtc(),First=now-2410,Last=now-1810};
+            var next=new Entry{Name=old.Name,Pid=41567,Born=Frame.Epoch.AddSeconds(now-1800).ToFileTimeUtc(),First=now-1800,Last=now};
+            for(int i=-61;i<=180;i++){
+                var row=i<0?old:next;
+                scan.Observe(new Entry{First=now-1800+i*10,Pid=row.Pid,Born=row.Born,Name=row.Name,
+                    V=new long[]{i<0?6000:90,0,0,0,0,0,i>0&&i%6==1?400000:0,0,0,i<0?60000+i*40:500+i*41}});
+            }
+            scan.Analyze(db,new System.Collections.Generic.List<Instance>{old,next},data);
             data.Group();return data;
         }
         [STAThread] public static int Main(string[] args){
@@ -106,7 +115,18 @@ namespace CpuWatch {
                     Check(frequency.Seconds==10,"hidden auto interval");
                     app.Show();Pump(20);
                     Check(frequency.Seconds==2,"restored auto interval");
+                    var demoLoad=new Random(238);
+                    for(int k=60;k>=1;k--){
+                        var slot=mini.Trends.Append(now-k*2);
+                        foreach(var p in f.Rows){
+                            double phase=(k+p.Pid%100)*0.16;
+                            long cpu=(long)(p.V[0]*(0.25+0.75*Math.Pow(Math.Sin(phase),4)+demoLoad.NextDouble()*0.5));
+                            long gpu=(long)(p.V[1]*(0.15+Math.Abs(Math.Cos(phase*0.57))+demoLoad.NextDouble()*0.3));
+                            slot.Put(p.Pid,p.Born,new long[]{cpu,gpu});
+                        }
+                    }
                     mini.UpdateFrame(f,new Snapshot(),"");
+                    Check(mini.Trends==dash.Trends&&mini.Trends.Count==61,"CPU and GPU background history shared by both views");
                     Check(mini.Controls["language"].Visible,"compact flag");
                     var toggle=(Button)mini.Controls["autoBalance"];
                     Check(!mini.Planner.Automatic&&mini.Controls["optimize"].Right<toggle.Left&&toggle.Right<Get<Button>(mini,"alerts").Left,"compact optimization and Auto");
@@ -181,8 +201,16 @@ namespace CpuWatch {
                     dash.Controls.OfType<Button>().Single(b=>b.Text==TaskActions.Title).PerformClick();
                     Pump(50);Check(desk.Inspector is TaskCenter,"open task center from monitoring");
                     desk.Back();Pump(35);Check(desk.ShowHistory,"return to monitoring");
-                    var center=desk.Diagnostics();center.SampleEvidence=()=>Events(now);
+                    var center=desk.Diagnostics();center.SampleEvidence=()=>Events(now,db);
                     Wait(()=>center.Loaded,"diagnostics embedded");
+                    var filter=Get<ComboBox>(center,"types");
+                    filter.SelectedItem=ActivityReview.Restarts;Pump(50);
+                    Check(center.Selection!=null&&center.Selection.Metric==9&&Get<Timeline>(center,"curve").BreakAt==now-1800,"restart comparison and chart boundary");
+                    Snap(desk,"restart");
+                    filter.SelectedItem=ActivityReview.Cycles;Pump(50);
+                    Check(center.Selection!=null&&center.Selection.Metric==6&&Get<Timeline>(center,"curve").BreakAt==0,"switch to cycles clears chart boundary");
+                    Snap(desk,"cycles");
+                    filter.SelectedIndex=0;
                     Get<TextBox>(center,"search").Text="Demo";
                     desk.ToHistory();
                     var target=new Signal{Subject=item.Name,Type=Lang.T("Рост ресурсов","Resource growth"),Time=item.Last,Run=item,Pid=item.Pid,Metric=9};

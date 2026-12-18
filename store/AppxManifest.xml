@@ -4,7 +4,7 @@
  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
  IgnorableNamespaces="uap desktop rescap">
-  <Identity Name="LoginovLLC.CPUWatch" Publisher="CN=240280B9-3384-4A7F-BAF4-985EC0DF39CF" Version="2.4.7.0" ProcessorArchitecture="x64" />
+  <Identity Name="LoginovLLC.CPUWatch" Publisher="CN=240280B9-3384-4A7F-BAF4-985EC0DF39CF" Version="2.4.8.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>CPU Watch</DisplayName>
     <PublisherDisplayName>Loginov LLC</PublisherDisplayName>

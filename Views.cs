@@ -98,7 +98,7 @@ namespace CpuWatch {
             col.HeaderCell.Style.ForeColor=col.HeaderCell.Style.SelectionForeColor=tone;
             col.HeaderCell.Style.BackColor=col.HeaderCell.Style.SelectionBackColor=resource==0?Color.FromArgb(24,65,67):Color.FromArgb(52,44,83);
         }
-        public static void Paint(DataGridViewCellPaintingEventArgs e,long value,int resource){
+        public static void Paint(DataGridViewCellPaintingEventArgs e,long value,int resource,CellTrends trends=null,Instance row=null){
             if(value<0)return;
             var r=e.CellBounds;var color=Style.Tones[resource];
             e.PaintBackground(e.ClipBounds,true);
@@ -106,7 +106,8 @@ namespace CpuWatch {
             using(var ink=new SolidBrush(Color.FromArgb(45,color))){
                 e.Graphics.FillRectangle(wash,r.X,r.Y,r.Width,r.Height-1);
                 int width=(int)Math.Round(r.Width*Math.Min(1,value/10000.0));
-                if(width>0)e.Graphics.FillRectangle(ink,r.X,r.Y,width,r.Height-1);
+                if(trends!=null)trends.Draw(e.Graphics,r,row,resource,color);
+                else if(width>0)e.Graphics.FillRectangle(ink,r.X,r.Y,width,r.Height-1);
             }
             e.PaintContent(e.ClipBounds);e.Handled=true;
         }
@@ -224,6 +225,7 @@ namespace CpuWatch {
         }
     }
     sealed class CompactView:MonitorPanel {
+        internal readonly CellTrends Trends=new CellTrends();
         readonly Label status,stamp;
         readonly Pulse cpu,gpu;
         internal readonly Button sampleMode;
@@ -352,6 +354,7 @@ namespace CpuWatch {
             var flag=ProcessGrid.Flag(S(35));
             list.Columns.Add(flag);flag.DisplayIndex=0;
             list.CellToolTipTextNeeded+=(s,e)=>{
+                if(e.RowIndex>=0&&(e.ColumnIndex==2||e.ColumnIndex==3))e.ToolTipText=CellTrends.Hint;
                 if(e.ColumnIndex!=FlagColumn||e.RowIndex<0)return;
                 var mark=Marker(e.RowIndex);
                 e.ToolTipText=mark==null?"":mark.PriorityTip();
@@ -376,7 +379,7 @@ namespace CpuWatch {
                     ProcessGrid.DrawFlag(e,Marker(e.RowIndex));return;
                 }
                 if(e.RowIndex>=0&&e.RowIndex<rows.Count&&(e.ColumnIndex==2||e.ColumnIndex==3))
-                    LoadColors.Paint(e,rows[e.RowIndex].V[e.ColumnIndex-2],e.ColumnIndex-2);
+                    LoadColors.Paint(e,rows[e.RowIndex].V[e.ColumnIndex-2],e.ColumnIndex-2,Trends,rows[e.RowIndex]);
             };
             list.CellFormatting+=(s,e)=>{
                 Load l;if(e.RowIndex>=0&&e.RowIndex<rows.Count&&(e.ColumnIndex==0||e.ColumnIndex==5)&&history.TryGetValue(rows[e.RowIndex].Key,out l)&&l.Seconds>0)e.CellStyle.ForeColor=l.Alerted?Style.Warn:Style.Mint;
@@ -426,6 +429,7 @@ namespace CpuWatch {
         public void Failed(string text){status.Text=text;status.ForeColor=Style.Warn;}
         public void UpdateFrame(Frame frame,Snapshot snap,string message,Dictionary<int,Incident> flags=null){
             markers=flags??new Dictionary<int,Incident>();
+            Trends.Observe(frame);
             cpu.Set(frame.T,frame.V[0]);gpu.Set(frame.T,frame.V[1]);
             int active=snap.Rows.Count(x=>x.Alerted);
             status.Text=message!=""?message:active>0?"CPU ! "+active:frame.V[0]<0?"…":Lang.T("Процессы","Processes");

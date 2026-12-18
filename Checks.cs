@@ -330,8 +330,84 @@ namespace CpuWatch{
         System.IO.File.Delete(System.IO.Path.Combine(folder,"sampling.txt"));
         System.IO.Directory.Delete(folder);
     }
+    static void ActivityChecks(){
+        long t=Frame.Unix(DateTime.UtcNow)/3600*3600-3600;
+        var rows=new List<ActivityReview.Sample>();
+        for(int i=0;i<=60;i++){
+            var v=new long[10];v[0]=i%6==2?1000:20;v[5]=500000;v[6]=i%6==2?500000:0;
+            rows.Add(new ActivityReview.Sample(t+i*10,v));
+        }
+        var cycle=ActivityReview.Detect(rows,6,262144,t);
+        Check(cycle!=null&&cycle.Count==10&&cycle.Period==60&&ActivityReview.Detect(rows,0,300,t)!=null,"periodic CPU and write peaks");
+        Check(ActivityReview.Detect(rows,5,262144,t)==null&&ActivityReview.Detect(rows,0,1300,t)==null,"flat or small activity is not periodic");
+        var random=rows.Select((p,i)=>{p.Write=new[]{2,5,12,16,26,32,40,43,50,57}.Contains(i)?600000:0;return p;}).ToList();
+        Check(ActivityReview.Detect(random,6,262144,t)==null,"irregular spikes are ignored");
+        rows.RemoveRange(26,4);
+        Check(ActivityReview.Detect(rows,6,262144,t)==null&&!ActivityReview.Window(rows,0,t).HasValue,"missing samples split a cycle and invalidate averages");
+        rows.Clear();
+        for(int i=0;i<=600;i+=i<300?2:10)rows.Add(new ActivityReview.Sample(t+i,new long[]{i<=300?100:900,0,0,0,0,0,0,0,0,0}));
+        Check(ActivityReview.Window(rows,0,t)==500,"time weighting across 2 s and 10 s samples");
+        Check(ActivityReview.Outcome(100,5,90)==Lang.T("Нагрузка вернулась","Load returned")&&
+            ActivityReview.Outcome(100,5,10)!=ActivityReview.Outcome(100,5,null),"temporary, sustained and early improvements are distinct");
+        string folder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"CW-review-"+Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(folder);
+        try{
+            var db=new Archive(folder);
+            var old=new Entry{Name="TestService",Pid=12345,Born=Frame.Epoch.AddSeconds(t-1000).ToFileTimeUtc()};
+            var next=new Entry{Name=old.Name,Pid=54321,Born=Frame.Epoch.AddSeconds(t).ToFileTimeUtc()};
+            var f=new Frame();
+            for(int i=-61;i<=180;i++){
+                var row=i<0?old:next;
+                f.T=t+i*10;f.Rows.Clear();f.Rows.Add(row);
+                row.V[0]=i<0||i>100?6000:0;
+                row.V[6]=i>0&&i%6==2?500000:0;
+                row.V[5]=i==-3?100000000:0;
+                row.V[9]=i<0?54000+i*40:100+i*40;
+                db.Save(f);
+            }
+            var result=new Evidence{From=t-700,To=t+1800};
+            var past=db.At(t+50,true);
+            Check(past.Trends.Count==13&&db.At(t+50).Trends==null,"on-demand cell trends across a compressed hour");
+            var trails=new CellTrends();
+            var slot=trails.Append(t);
+            slot.Put(old.Pid,old.Born,new long[]{150,500});
+            slot.Put(next.Pid,next.Born,new long[]{250,200});
+            var group=new ProcessGroup(new List<Instance>{old,next},false,null,null,null);
+            Check(slot.Value(group,0)==400&&slot.Value(group,1)==500&&slot.Value(new Instance{Pid=old.Pid,Born=next.Born},0)<0,"background trends respect group metrics and PID reuse");
+            slot.Put(old.Pid,old.Born,new long[]{-1,-1});
+            Check(slot.Value(group,0)==-1&&slot.Value(group,1)==200,"unknown group CPU is a gap, GPU keeps the highest known reading");
+            for(int j=0;j<1800;j++)trails.Append(t+j*2);
+            Check(trails.Count==61&&trails.Append(t+3598)==null,"bounded two-minute cell history and duplicate frames");
+            var scan=new ActivityReview(result.From,result.To,CancellationToken.None);
+            var runs=db.List(result.From,result.To,scan);
+            scan.Analyze(db,runs,result);result.Group();
+            var cpu=result.All.Single(s=>s.Type==ActivityReview.Restarts&&s.Metric==0);
+            Check(cpu.Review.Split==t&&cpu.Review.Before.Key==old.Key&&cpu.Run.Key==next.Key&&cpu.Curve.Count==242&&cpu.Note.Contains(ActivityReview.Outcome(100,0,100)),"compressed and live samples join at restart, CPU rebound");
+            Check(result.All.Single(s=>s.Metric==9).Review.Level==3&&result.All.All(s=>s.Metric!=5),"handle reset with unchanged slope, one-off read spike excluded");
+            Check(result.Groups.Count==3&&result.All.Single(s=>s.Type==ActivityReview.Cycles).Metric==6,"separate cycle and metric groups");
+            var incident=result.Groups.Single(g=>g.Latest==cpu);
+            var report=LocalReport.Text(result,incident,cpu,null,false);
+            Check(!report.Contains(old.Name)&&!report.Contains("12345")&&!report.Contains("54321")&&report.Contains(cpu.Note),"anonymous restart report");
+            var a=runs.Single(r=>r.Pid==old.Pid);var b=runs.Single(r=>r.Pid==next.Pid);
+            var stop=new Instance{Name=a.Name+".exe",Pid=a.Pid,First=(t-1000)*1000,Last=(t+4)*1000};
+            var matches=RunMatch.Link(new[]{stop},runs);
+            Check(!ActivityReview.Pairs(runs,result.From,matches).Any(),"trace proves overlap between polls");
+            stop.Last=(t-1)*1000;
+            Check(ActivityReview.Pairs(runs,result.From,matches).Any()&&ActivityReview.Outcome(100,5,200)==Lang.T("Стало хуже","Worse"),"confirmed stop before birth and worse rebound");
+            b.Parent=new Creator{Name=a.Name,Pid=a.Pid,Born=a.Born};
+            Check(!ActivityReview.Pairs(runs,result.From).Any(),"same-name child is not a restart");
+            b.Parent=null;a.Last=t+5;
+            Check(!ActivityReview.Pairs(runs,result.From).Any(),"overlapping instances are not restarts");
+            a.Last=t-10;b.Born=0;
+            Check(!ActivityReview.Pairs(runs,result.From).Any(),"missing birth time is not a restart");
+        }finally{
+            foreach(string path in System.IO.Directory.GetFiles(folder,"history.db*"))System.IO.File.Delete(path);
+            System.IO.Directory.Delete(folder);
+        }
+    }
     public static int Main(){
         try{
+        ActivityChecks();
         IoChecks();
         CoreUsageChecks();
         SamplingChecks();

@@ -31,6 +31,7 @@ namespace CpuWatch {
         public long Time,Record,Stop,Born;
         public string EventImage;
         public List<Dot> Curve;
+        public ActivityReview.Finding Review;
         public int Id,Pid;
         public string Type,Subject,Source,Note;
         public bool Recovery, Critical;
@@ -93,7 +94,7 @@ namespace CpuWatch {
             if(s.Crash)Priority=Burst>=trigger*Factor?5:Factor==1?3:0;
             if(s.Type==Lang.T("Запуски","Starts"))
                 Priority=restarts>=3*Factor?3:Burst>=trigger*Factor?2:0;
-            if(s.Curve!=null&&s.Curve.Count>0&&s.Curve.Last().Value-s.Curve[0].Value<rules.GrowthLimit(s.Metric)*Factor)Priority=0;
+            if(s.Review==null&&s.Curve!=null&&s.Curve.Count>0&&s.Curve.Last().Value-s.Curve[0].Value<rules.GrowthLimit(s.Metric)*Factor)Priority=0;
         }
         public static int Repeats(IEnumerable<Signal> events){
             long last=0;int count=0;
@@ -111,7 +112,8 @@ namespace CpuWatch {
                 if(i-j+1>Burst){Burst=i-j+1;PeakTime=Items[j].Time;}
             }
             var e=Latest;
-            if(e.FamilyCode!=null)Priority=e.Critical||e.FamilyCode==Signal.Wrist?4:2;
+            if(e.Review!=null)Priority=e.Review.Level;
+            else if(e.FamilyCode!=null)Priority=e.Critical||e.FamilyCode==Signal.Wrist?4:2;
             else if(e.Crash)Priority=Burst>=3?5:3;
             else if(e.Type==Lang.T("Рост ресурсов","Resource growth"))Priority=4;
             else if(e.Type==Lang.T("Запуски","Starts")){
@@ -246,8 +248,12 @@ namespace CpuWatch {
         void Scan(Archive archive,CancellationToken token,AlertRules rules){
             if(archive==null){Warnings.Add(Lang.T("Нет доступа к истории","History access denied"));return;}
             var captured=archive.Events(From,To).Where(p=>p.First>0).ToList();
-            var runs=archive.List(From,To);
+            var review=new ActivityReview(From,To,token);
+            var runs=archive.List(From,To,review);
             var matches=RunMatch.Link(captured,runs);
+            try{review.Analyze(archive,runs,this,matches);}
+            catch(OperationCanceledException){throw;}
+            catch(Exception){Warnings.Add(Lang.T("Анализ циклов и перезапусков недоступен","Cycle and restart analysis unavailable"));}
             var observed=new HashSet<string>(matches.Values.Select(p=>p.Key));
             var lastTick=archive.Plot(Math.Max(From,To-300),To,0,null).LastOrDefault().Time;
             foreach(var p in runs){

@@ -148,7 +148,7 @@ namespace CpuWatch {
                 long until=Math.Min(end,time+ContextData.SampleTolerance);
                 var frame=await Task.Run(()=>{
                     var data=store.Plot(time-ContextData.SampleTolerance,until,0,null);
-                    return data.Count==0?null:store.At(data.OrderBy(x=>Math.Abs(time-x.Time)).First().Time);
+                    return data.Count==0?null:store.At(data.OrderBy(x=>Math.Abs(time-x.Time)).First().Time,true);
                 });
                 if(IsDisposed||job!=pickJob)return;
                 findingSample=false;pinned=frame;Header();Populate();
@@ -172,6 +172,7 @@ namespace CpuWatch {
         bool descending=true,eventSelected,findingSample,diskNotice,memoryNotice;
         Instance process;
         Frame latest,pinned;
+        internal CellTrends Trends=new CellTrends();
         Dictionary<string,Load> alerts=new Dictionary<string,Load>();
         List<Instance> registry=new List<Instance>(),shown=new List<Instance>();
         string warning="",notice="",changeText="";
@@ -255,13 +256,15 @@ namespace CpuWatch {
                 }
                 int j=e.ColumnIndex-2;
                 if(e.RowIndex<0||e.RowIndex>=shown.Count||j<0||mode==2||j>=(mode==1?4:2))return;
-                LoadColors.Paint(e,Number(shown[e.RowIndex],j),mode==1?j/2:j);
+                var trails=mode!=0?null:selected==0?Trends:pinned==null?null:pinned.Trends;
+                LoadColors.Paint(e,Number(shown[e.RowIndex],j),mode==1?j/2:j,trails,shown[e.RowIndex]);
             };
             grid.CellToolTipTextNeeded+=(s,e)=>{
                 if(e.RowIndex<0||e.RowIndex>=shown.Count||e.ColumnIndex<0)return;
                 if(grid.Columns[e.ColumnIndex]==flag){
                     var mark=Marker(shown[e.RowIndex]);e.ToolTipText=mark==null?"":mark.PriorityTip();
                 }else if(grid.Columns[e.ColumnIndex]==state)e.ToolTipText=state.ToolTipText;
+                else if(mode==0&&(e.ColumnIndex==2||e.ColumnIndex==3))e.ToolTipText=CellTrends.Hint;
             };
             tip.SetToolTip(modes[1],Lang.T("Все запуски с замерами в интервале графика. Avg — среднее, Peak — максимум.","Every run sampled in the chart range. Avg is the mean and Peak is the highest value."));
             tip.SetToolTip(modes[2],Lang.T("События запуска и завершения за время на графике.","Start and exit events in the chart range."));
@@ -422,6 +425,7 @@ namespace CpuWatch {
         }
         public void Failed(string s){warning=s;if(Visible){Header();if(fresh){fresh=false;Populate();}}}
         public void UpdateFrame(Frame f,Snapshot snap,string hint,string err,Dictionary<int,Incident> flags=null){
+            Trends.Observe(f);
             latest=f;notice=hint;warning=err;
             live.Clear();
             foreach(var row in f.Rows)live[row.Pid]=row;
@@ -455,7 +459,7 @@ namespace CpuWatch {
             int job=++pickJob;if(end==0)end=chart.To;selected=time;chart.Selected=time;chart.Invalidate();pinned=null;
             if(mode!=0)SetMode(0);
             try{
-                var frame=await Task.Run(()=>store.At(time));
+                var frame=await Task.Run(()=>store.At(time,true));
                 if(job!=pickJob||IsDisposed)return;
                 pinned=frame;Header();Populate();
             }catch(Exception e){Problem(e);}

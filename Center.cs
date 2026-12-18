@@ -117,7 +117,7 @@ namespace CpuWatch {
                 EventHandler choose=(s,e)=>{search.Clear();types.SelectedItem=keys[j];};
                 panel.Click+=choose;totals[i].Click+=choose;label.Click+=choose;
             }
-            types=Ui.Place(this,Ui.Choice(Lang.T("Все источники","All sources"),Lang.T("Службы","Services"),Lang.T("Падения","Crashes"),Lang.T("Зависания","Hangs"),Lang.T("Рост ресурсов","Resource growth"),Lang.T("Система","System"),Lang.T("Запуски","Starts"),Lang.T("Нагрузка","Load"),Lang.T("Отчёты WER","WER reports"),Lang.T("Предупреждения","Warnings"),Lang.T("Свои логи","Custom logs")),18,148,182,31);
+            types=Ui.Place(this,Ui.Choice(Lang.T("Все источники","All sources"),Lang.T("Службы","Services"),Lang.T("Падения","Crashes"),Lang.T("Зависания","Hangs"),Lang.T("Рост ресурсов","Resource growth"),Lang.T("Система","System"),Lang.T("Запуски","Starts"),Lang.T("Нагрузка","Load"),Lang.T("Отчёты WER","WER reports"),Lang.T("Предупреждения","Warnings"),Lang.T("Свои логи","Custom logs"),ActivityReview.Cycles,ActivityReview.Restarts),18,148,182,31);
             Ui.Place(this,Ui.Label(Lang.T("Поиск","Search"),9,Style.Muted),210,146,54,31);
             search=Ui.Place(this,new TextBox{BackColor=Style.Line,ForeColor=Style.Ink,BorderStyle=BorderStyle.FixedSingle,Text=query},264,149,155,30);
             Ui.Place(this,Ui.Button("×",()=>{types.SelectedIndex=0;search.Clear();}),425,146,31,30);
@@ -174,7 +174,10 @@ namespace CpuWatch {
             bars=Ui.Place(this,new Bars(),480,316,698,99);
             curve=Ui.Place(this,new Timeline(CreateDpi()){Visible=false},480,316,698,99);
             curve.Pick=t=>{if(group!=null&&group.Latest.Curve!=null){
-                var v=group.Latest;var chosen=new Signal{Time=t,Metric=v.Metric,Run=v.Run,Subject=v.Subject,Pid=v.Pid,Type=v.Type,Note=v.Note,Source=v.Source};
+                var v=group.Latest;
+                var run=v.Review!=null&&v.Review.Before!=null&&t<v.Review.Split?v.Review.Before:v.Run;
+                var chosen=new Signal{Time=t,Metric=v.Metric,Run=run,Subject=v.Subject,Pid=run==null?v.Pid:run.Pid,
+                    Born=run==null?v.Born:run.Born,Type=v.Type,Note=v.Note,Source=v.Source};
                 navigate(chosen);
             }};
             curve.Zoom=curve.Pick;curve.WheelZoom=(t,d)=>{};
@@ -368,7 +371,7 @@ namespace CpuWatch {
             Write(e,it.Subject,start,2,w-h*3/2-start-4,h/2,Style.Ink);
             Write(e,g.Items.Count.ToString("N0"),w-h*3/2,2,h*3/2-8,h/2,Style.PriorityColor(g.Priority),true);
             string tag=g.Factor==1?"":g.Factor==0?Lang.T("Откл. · ","Muted · "):"×"+g.Factor+" · ";
-            Write(e,tag+it.Type+"  ·  "+it.Clock,start,h/2-2,w-start-6,h/2,Style.Muted);
+            Write(e,tag+it.Type+(it.Review==null?"":" · "+Style.Titles[it.Metric])+"  ·  "+it.Clock,start,h/2-2,w-start-6,h/2,Style.Muted);
         }
         void DrawRow(object sender,DrawItemEventArgs e){
             if(e.Index<0||e.Index>=visible.Count)return;
@@ -377,7 +380,7 @@ namespace CpuWatch {
             int code=7*h,description=code+3*h;
             Background(e);Write(e,si.Clock,6,0,code-8,h,Style.Ink);
             Write(e,si.Id==0?"—":si.Id.ToString(),code,0,description-code,h,Style.Muted);
-            Write(e,around?si.Subject+" · "+si.Note:si.Note,description,0,Math.Max(1,w-description-8),h,Style.Ink);
+            Write(e,(around?si.Subject+" · ":"")+(si.Note??"").Replace("\n","   "),description,0,Math.Max(1,w-description-8),h,Style.Ink);
         }
         void SetRestart(ProcessControl plan){
             restartPlan=plan;
@@ -540,13 +543,15 @@ namespace CpuWatch {
             string first=e.Curve!=null?Frame.Local(e.Curve.First().Time).ToString("dd MMM HH:mm:ss"):group.Items.Last().Clock;
             sub.Text=group.PriorityLabel+"  ·  "+e.Type+"  ·  "+first+" — "+e.Clock;
             summaryTitle.ForeColor=Style.PriorityColor(group.Priority);
+            adviceTitle.Text=e.Review!=null&&e.Review.Before!=null?Lang.T("Смена PID","PID change"):Lang.T("Что проверить","What to check");
             analysis.Text=group.Summary.Description;hint.Text=group.Summary.Advice;
             summary.Invalidate();
             bars.Set(group,data.From,data.To);peak.Enabled=related.Enabled=true;
             if(e.Curve!=null){
                 curve.Visible=true;bars.Visible=false;peak.Enabled=false;
                 long start=e.Curve.First().Time;
-                curve.LoadData(e.Curve,start,e.Time,e.Metric,0);
+                curve.BreakAt=e.Review==null?0:e.Review.Split;
+                curve.LoadData(e.Curve,start,e.Time,e.Metric,curve.BreakAt);
             }
             FillRows(e);
         }

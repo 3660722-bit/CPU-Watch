@@ -27,6 +27,7 @@ namespace CpuWatch {
     }
     sealed class Timeline:Control {
         public long From,To,Selected;
+        internal long BreakAt {get;set;}
         internal bool CompactAxes;
         public int Metric;
         public Action<long> Pick,Zoom;
@@ -130,7 +131,7 @@ namespace CpuWatch {
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 foreach(var d in peaks){
                     int x=X(d.Time),y=bottom-(int)(hh*(double)(d.Value-minimum)/(maximum-minimum));
-                    if(previous!=0 && d.Time-previous<=Math.Max(25,2*(To-From)/Span)){
+                    if(previous!=0 && !(previous<BreakAt&&d.Time>=BreakAt) && d.Time-previous<=Math.Max(25,2*(To-From)/Span)){
                         g.FillPolygon(fill,new[]{new Point(px,bottom),new Point(px,py),new Point(x,y),new Point(x,bottom)});
                         g.DrawLine(trace,px,py,x,y);
                     }else g.FillEllipse(dots,x-2,y-2,5,5);

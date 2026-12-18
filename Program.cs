@@ -15,7 +15,7 @@ using System.Globalization;
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:System.Reflection.AssemblyTitle("CPU Watch")]
-[assembly:System.Reflection.AssemblyVersion("2.4.7.0")]
+[assembly:System.Reflection.AssemblyVersion("2.4.8.0")]
 namespace CpuWatch {
     internal static class Program {
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -316,6 +316,7 @@ namespace CpuWatch {
             dashboard=new Dashboard(archive,dpi,OpenLog,OpenTasks,Hide,rules);
             dashboard.Diagnose=ShowLatestAlert;dashboard.Balance=OpenBalance;dashboard.Planner=planner;
             compact=new CompactView(dpi,OpenLog,OpenTasks,Hide,rules,archive);
+            dashboard.Trends=compact.Trends;
             compact.ChangeLanguage=ChangeLanguage;compact.Diagnose=ShowLatestAlert;compact.Balance=OpenBalance;compact.Planner=planner;
             workspace=new WorkspaceView(form,dashboard,dpi,()=>{
                 var view=new Center(folder,archive,item=>workspace.ToHistory(item),rules:rules);

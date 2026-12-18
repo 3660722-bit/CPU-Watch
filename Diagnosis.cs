@@ -24,6 +24,7 @@ namespace CpuWatch {
         public static IncidentSummary Describe(Incident g,int restarts){
             var e=g.Latest;
             int n=g.Items.Count;
+            if(e.Review!=null)return new IncidentSummary(e.Note,e.Review.Advice);
             if(e.FamilyCode==Signal.Wrist)return new IncidentSummary(e.Note,
                 Lang.T("Отсоедините подставку на минуту. Сравните CPU и Write группы RazerAppEngine до и после.",
                        "Detach the wrist rest for a minute. Compare RazerAppEngine group CPU and Write before and after."));
@@ -183,7 +184,7 @@ namespace CpuWatch {
             b.AppendLine(Lang.T("Первая и последняя записи  ","First and last entries  ")+item.Items.Last().Clock+" — "+item.Latest.Clock);
             if(point.Id>0)b.AppendLine(Lang.T("Событие Windows  ","Windows event  ")+point.Id);
             if(point.Type==Lang.T("Службы","Services"))b.AppendLine(Lang.T("Назначено попыток перезапуска  ","Scheduled restart attempts  ")+item.Items.Count(x=>x.Recovery)+Lang.T(". Их успешное выполнение неизвестно.",". Their outcome is unknown."));
-            if(point.Type==Lang.T("Рост ресурсов","Resource growth")||point.Type==Lang.T("Запуски","Starts")||point.Type==Lang.T("Система","System")||point.Type==Lang.T("Нагрузка","Load"))b.AppendLine(point.Note);
+            if(point.Review!=null||point.Type==Lang.T("Рост ресурсов","Resource growth")||point.Type==Lang.T("Запуски","Starts")||point.Type==Lang.T("Система","System")||point.Type==Lang.T("Нагрузка","Load"))b.AppendLine(point.Note);
             if(point.Type==Lang.T("Запуски","Starts")&&point.Born>0)
                 b.AppendLine(Lang.T("Запуск определён по времени создания процесса. Последний замер экземпляра не указывает точное время его завершения.",
                     "Start time comes from process creation. The last sample of this instance does not establish its exact exit time."));
@@ -211,7 +212,7 @@ namespace CpuWatch {
                 b.AppendLine("- "+group.Key+"  "+group.Count());
             b.AppendLine();
             b.AppendLine(Lang.T("## Как проверить","## How to investigate"));
-            b.AppendLine(item.Summary.Advice);
+            b.AppendLine(!includeNames&&item.Latest.Review!=null&&item.Latest.Review.Redacted!=null?item.Latest.Review.Redacted:item.Summary.Advice);
             b.AppendLine(Lang.T("Совпадение во времени не доказывает причинную связь. Пропуски не равны нулевой нагрузке.","Timing alone does not establish cause. Missing samples do not mean zero load."));
             return b.ToString();
         }

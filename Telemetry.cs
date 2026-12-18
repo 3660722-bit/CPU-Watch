@@ -84,6 +84,7 @@ namespace CpuWatch {
         public long[] V=new long[10]; // CPU and GPU basis points, resident KiB, dedicated and shared GPU KiB, I/O B/s, threads, private KiB, handles
     }
     class Frame {
+        internal CellTrends Trends; // Only for an explicitly selected historical snapshot.
         public long TotalKiB,FreeKiB; // live only
         public CoreInfo[] Cores;
         public long T;

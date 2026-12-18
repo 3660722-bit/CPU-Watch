@@ -322,7 +322,28 @@ namespace CpuWatch {
                 }
             }
         }
-        public Frame At(long t){
+        // Load one short interval on the existing snapshot worker, never during painting.
+        static CellTrends ReadTrends(Db db,long t){
+            long left=t-CellTrends.Seconds;
+            var trends=new CellTrends();
+            var slots=new Dictionary<long,CellTrends.Slot>();
+            db.Run("SELECT t,raw FROM (SELECT t,raw FROM ticks WHERE t BETWEEN "+left+" AND "+t+" ORDER BY t DESC LIMIT "+CellTrends.Limit+") ORDER BY t",s=>{
+                long time=Db.N(s,0);
+                var slot=trends.Append(time);
+                var raw=Db.Bytes(s,1);
+                if(raw.Length==0)slots[time]=slot;
+                else Each(raw,time,p=>slot.Put(p.Pid,p.Born,p.V));
+            });
+            if(slots.Count>0)db.Run("SELECT h,p,b,data FROM series WHERE h BETWEEN "+(left/3600*3600)+" AND "+t+" AND lo<="+t+" AND hi>="+left,s=>{
+                int pid=(int)Db.N(s,1);long born=Db.N(s,2);
+                Decode(Db.Bytes(s,3),Db.N(s,0),t,(time,v)=>{
+                    CellTrends.Slot slot;
+                    if(slots.TryGetValue(time,out slot))slot.Put(pid,born,v);
+                });
+            });
+            return trends;
+        }
+        public Frame At(long t,bool withTrends=false){
             var f=new Frame{T=t};
             using(var db=new Db(file)){
                 db.Run("BEGIN");
@@ -339,8 +360,16 @@ namespace CpuWatch {
                     });
                 });
                 if(found)ReadParents(db,t,t,f.Rows);
+                if(found&&withTrends)f.Trends=ReadTrends(db,t);
                 return found?f:null;
             }
+        }
+        internal Db OpenReview(){return new Db(file);}
+        internal static void ReadSeries(Db db,Instance process,long from,long to,Action<long,long[]> add){
+            db.Run("SELECT h,data,name FROM series WHERE p="+process.Pid+" AND b="+process.Born+" AND h BETWEEN "+(from/3600*3600)+" AND "+to+" ORDER BY h",s=>{
+                if(!String.IsNullOrEmpty(process.Name)&&!String.Equals(process.Name,Db.S(s,2),StringComparison.OrdinalIgnoreCase))return;
+                Decode(Db.Bytes(s,1),Db.N(s,0),to,(time,v)=>{if(time>=from)add(time,v);});
+            });
         }
         public List<Dot> Plot(long from,long to,int metric,Instance process){
             var dots=new List<Dot>();
@@ -348,10 +377,7 @@ namespace CpuWatch {
                 db.Run("BEGIN");
                 if(process==null)db.Run("SELECT t,"+Fields[metric]+" FROM ticks WHERE t BETWEEN "+from+" AND "+to+" ORDER BY t",s=>dots.Add(new Dot(Db.N(s,0),Db.N(s,1))));
                 else{
-                    db.Run("SELECT h,data,name FROM series WHERE p="+process.Pid+" AND b="+process.Born+" AND h BETWEEN "+(from/3600*3600)+" AND "+to+" ORDER BY h",s=>{
-                        if(!String.IsNullOrEmpty(process.Name)&&!String.Equals(process.Name,Db.S(s,2),StringComparison.OrdinalIgnoreCase))return;
-                        Decode(Db.Bytes(s,1),Db.N(s,0),to,(time,v)=>{if(time>=from)dots.Add(new Dot(time,v[metric]));});
-                    });
+                    ReadSeries(db,process,from,to,(time,v)=>dots.Add(new Dot(time,v[metric])));
                     db.Run("SELECT t,raw FROM ticks WHERE raw IS NOT NULL AND t BETWEEN "+from+" AND "+to+" ORDER BY t",s=>{
                         Each(Db.Bytes(s,1),Db.N(s,0),p=>dots.Add(new Dot(p.First,p.V[metric])),process);
 
@@ -384,7 +410,7 @@ namespace CpuWatch {
             }
             return runs.Values.OrderByDescending(x=>x.First).ThenByDescending(x=>x.Last).ToList();
         }
-        public List<Instance> List(long from,long to){
+        public List<Instance> List(long from,long to,ActivityReview review=null){
             var runs=new Dictionary<string,Instance>();
             Action<Instance> merge=p=>{
                 Instance a;if(!runs.TryGetValue(p.Key,out a))runs[p.Key]=p;
@@ -401,7 +427,7 @@ namespace CpuWatch {
                     Decode(Db.Bytes(s,4),Db.N(s,0),to,(time,v)=>{if(time>=from)p.Include(time,v);});
                     if(p.First>0)merge(p);
                 });
-                db.Run("SELECT t,raw FROM ticks WHERE raw IS NOT NULL AND t BETWEEN "+from+" AND "+to,s=>Each(Db.Bytes(s,1),Db.N(s,0),p=>{p.Include(p.First,p.V);merge(p);}));
+                db.Run("SELECT t,raw FROM ticks WHERE raw IS NOT NULL AND t BETWEEN "+from+" AND "+to,s=>Each(Db.Bytes(s,1),Db.N(s,0),p=>{if(review!=null)review.Observe(p);p.Include(p.First,p.V);merge(p);}));
                 ReadParents(db,from,to,runs.Values);
             }
             return runs.Values.ToList();

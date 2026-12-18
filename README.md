@@ -4,7 +4,7 @@
 
 Click a spike from yesterday to see which processes were running, how much CPU, GPU and RAM they used, and what Windows logged around that time. CPU Watch keeps up to **30 days of history on your PC**, including processes that have already exited.
 
-[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.7/CPU-Watch-2.4.7-x64.zip) · [Microsoft Store](https://apps.microsoft.com/detail/9N5JK1HR2C4L) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
+[Download the free Windows x64 ZIP](https://github.com/3660722-bit/CPU-Watch/releases/download/v2.4.8/CPU-Watch-2.4.8-x64.zip) · [Microsoft Store](https://apps.microsoft.com/detail/9N5JK1HR2C4L) · [По-русски](README.ru.md) · [Privacy](PRIVACY.md) · [Report an issue](https://github.com/3660722-bit/CPU-Watch/issues)
 
 ## Two busy cores. Six waiting. Can Windows spread the work?
 
@@ -46,6 +46,16 @@ These are individual observations from development. A warning gives you a proces
 **Anomalies** shows repeating crashes, service failures, hangs and resource growth over the last 24 hours by default. You can switch to 7 or 30 days. Select an event to compare it with CPU, GPU and memory use within two minutes on either side.
 
 ![CPU Watch diagnostics showing a cluster of crashes and nearby processes on sample data](media/en/anomalies.png)
+
+## What changed after a restart? · 2.4.8
+
+**CPU and GPU at a glance.** In Compact and Snapshot, the graph behind each percentage shows up to two minutes of samples. Each cell scales to its own peak with a 1% minimum range. Compare the numbers for absolute load. Group rows sum CPU and show the highest GPU reading among their members. A historical snapshot ends at the selected sample.
+
+**Cycles · 2 h** in Anomalies looks for evenly spaced bursts of CPU, I/O reads or writes in the last two hours. It reports the strongest repeating pattern per process instance, including the number of peaks and their spacing. Regular jobs can be healthy. Process I/O can include network and device traffic.
+
+**After restart** checks up to 64 recent likely handoffs in the selected interval. It compares the last ten minutes before the change with minutes 2–12 and 20–30 of the next run. For Handles it compares growth per hour. An early result is provisional. Matching names, timing and available parent and exit data help exclude concurrent instances, but do not prove a restart or its effect.
+
+Both checks run locally on diagnostics refresh. They use existing samples, skip gaps and do not issue new popups or restart anything.
 
 ## Disk & network in 2.4.7
 
